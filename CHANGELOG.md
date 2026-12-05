@@ -1,3 +1,4 @@
+<!--suppress MarkdownUnresolvedLinkLabel -->
 # Changelog
 
 All notable changes to this project will be documented in this file.
@@ -11,6 +12,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Removed` for now removed features.
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities
+
+## [6.0.0] - Upcoming
+
+### Added
+
+- Added `Raw` class and `Query::raw()` method to explicitly opt in to raw SQL expressions (e.g. MySQL functions) in `select`, `where`, `groupBy` and `orderBy`
+- Added `Identifier` class to validate and quote table and column names
+- Added `reset` and `cursor` methods to `Query` class
+- Added support for table aliases and `AS` aliases (validated and quoted) to the `Query` class
+- Added support for arrays with the `in` and `!in` operators, and booleans with the `null` and `!null` operators
+- Added optional `charset` configuration to `MySql` adapter (default: `utf8mb4`)
+- Added optional `$conditions` parameter to the `innerJoin`, `leftJoin` and `rightJoin` methods of the `Query` class, whose values are bound as parameters
+- Added support for starting a group as the first item of another group with `Query::startGroup()`
+- Added PHPUnit tests
+
+### Changed
+
+- **Breaking:** Minimum PHP version is now `8.4`
+- **Breaking:** Removed the `bayfrontmedia/php-array-helpers` dependency
+- **Breaking:** Table and column names used by `Db` and `Query` must be valid identifiers, are backtick-quoted, and throw `QueryException` otherwise. Functions and expressions in column positions must now use `Query::raw()`
+- **Breaking:** Values passed to `Query::where()` are always bound as parameters. Strings which look like MySQL functions are no longer injected into the query; use `Query::raw()` instead
+- **Breaking:** `Db` connections are now stored per instance, instead of being shared (and disconnected) between all instances
+- **Breaking:** `Db` and `Query` now set `PDO::ATTR_ERRMODE` to `PDO::ERRMODE_EXCEPTION` on every `PDO` instance they use
+- `Db::getLastQuery()` and `Query::getLastQuery()` accept `bool $include_parameters = false` to return the last query with properly quoted parameters inserted, for debugging only
+- **Breaking:** `Db::update()` with no conditions now updates all rows, instead of generating an invalid query
+- **Breaking:** The starts with, ends with and has operators of `Query` now match `%` and `_` in values literally
+- **Breaking:** `Query::where()` with `eq`/`!eq` and a `null` value now uses `IS NULL`/`IS NOT NULL`
+- **Breaking:** `Query` joins are now added in the order they are defined
+- **Breaking:** `Query::aggregate()` no longer uses `ORDER BY`, and throws `QueryException` for an invalid aggregate
+- **Breaking:** `MySql` adapter now uses `utf8mb4`, disables emulated prepared statements, defaults to `PDO::FETCH_ASSOC`, and rejects `;` in DSN values
+- **Breaking:** `UnableToConnectException` now has a generic message; the original exception is available using `getPrevious()`
+- `Query::select()` with no columns now selects all columns
+- `Db` now uses a single method to execute queries, build conditions and record query durations (including failed queries)
+- `Db` now tracks a count and total duration per connection, instead of storing every duration
+- `Db` and `Query` now use `hrtime`, typed properties and strict types
+- `Query` operators now use lookup tables, and the JSON result formatting is skipped when no JSON keys are selected
+- `DbFactory` now only accepts adapters which implement `AdapterInterface`
+- `Db::getQueryTime()` now returns a rounded float
+
+### Removed
+
+- **Breaking:** Removed deprecated `Query::getTotalRows()`; use `Query::aggregate()` instead
+
+### Fixed
+
+- Fixed `Db::getQueryTime()` returning a formatted string
+- Fixed `Db::getLastQuery()` corrupting values containing `$1`, `\1`, or placeholders with a shared prefix
+- Fixed `rtrim` character-set bug when building conditions
+- Fixed table prefix preventing JSON keys from being parsed in `Query` conditions
+
+### Security
+
+- Fixed SQL injection via table/column names and function-looking values in `Db` and `Query`
+- Fixed possible DSN option injection in `MySql` adapter
+- Fixed possible loading of arbitrary classes by `DbFactory`
 
 ## [5.4.5] - 2026.07.17
 

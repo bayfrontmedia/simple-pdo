@@ -1,10 +1,14 @@
 <?php /** @noinspection PhpUnused */
 
+declare(strict_types=1);
+
 namespace Bayfront\SimplePdo;
 
-use Bayfront\ArrayHelpers\Arr;
 use Bayfront\SimplePdo\Exceptions\QueryException;
+use Generator;
 use PDO;
+use PDOStatement;
+use Stringable;
 
 class Query
 {
@@ -20,34 +24,76 @@ class Query
     /*
      * $query array keys
      */
-    private const QUERY_FROM = 'from';
-    private const QUERY_DISTINCT = 'distinct';
-    private const QUERY_INNER_JOIN = 'inner_join';
-    private const QUERY_LEFT_JOIN = 'left_join';
-    private const QUERY_RIGHT_JOIN = 'right_join';
-    private const QUERY_COLUMNS = 'columns';
-    private const QUERY_WHERE = 'where';
-    private const QUERY_GROUP = 'group';
-    private const QUERY_SORT = 'sort';
-    private const QUERY_LIMIT = 'limit';
-    private const QUERY_OFFSET = 'offset';
+    private const string QUERY_FROM = 'from';
+    private const string QUERY_DISTINCT = 'distinct';
+    private const string QUERY_JOINS = 'joins';
+    private const string QUERY_COLUMNS = 'columns';
+    private const string QUERY_WHERE = 'where';
+    private const string QUERY_GROUP = 'group';
+    private const string QUERY_SORT = 'sort';
+    private const string QUERY_LIMIT = 'limit';
+    private const string QUERY_OFFSET = 'offset';
 
     private array $query = [];
 
     private array $placeholders = [];
 
+    private array $join_placeholders = []; // Placeholders of join conditions, which come before all others
+
+    private array $json_columns = []; // Result label => keys used to nest the value
+
     private string $table = '';
 
     /**
+     * Clear all query data so the instance can be used to build a new query.
+     *
+     * To reuse a partially built query, use "clone" instead.
+     *
+     * @return self
+     */
+    public function reset(): self
+    {
+        $this->query = [];
+        $this->placeholders = [];
+        $this->join_placeholders = [];
+        $this->json_columns = [];
+        $this->table = '';
+        return $this;
+    }
+
+    /**
+     * Mark a string as a raw SQL expression, such as a MySQL function.
+     *
+     * It will be injected into the query as-is, so it must NEVER contain user input.
+     * Bound values are not supported.
+     *
+     * Can be used in select(), where() (as the column or value), groupBy() and orderBy().
+     *
+     * @param string $sql
+     * @return Raw
+     */
+    public static function raw(string $sql): Raw
+    {
+        return new Raw($sql);
+    }
+
+    /**
      * Define the table to query.
+     *
+     * An alias can be used with the format of "table alias" or "table AS alias".
+     *
      * @param string $table
      * @return self
+     * @throws QueryException
      */
     public function table(string $table): self
     {
-        $this->query[self::QUERY_FROM] = ' FROM ' . $table;
 
-        $this->table = $table;
+        [$name, $alias] = Identifier::split($table);
+
+        $this->query[self::QUERY_FROM] = ' FROM ' . Identifier::quoteWithAlias($table);
+
+        $this->table = $alias ?? $name;
 
         return $this;
     }
@@ -64,17 +110,85 @@ class Query
     }
 
     /**
+     * Add a JOIN clause to the query.
+     *
+     * @param string $type
+     * @param string $table
+     * @param string $col1
+     * @param string $col2
+     * @param array $conditions (Additional conditions joined with AND)
+     * @return self
+     * @throws QueryException
+     */
+    private function addJoin(string $type, string $table, string $col1, string $col2, array $conditions = []): self
+    {
+
+        $sql = ' ' . $type . ' JOIN ' . Identifier::quoteWithAlias($table)
+            . ' ON ' . Identifier::quote($col1) . ' = ' . Identifier::quote($col2);
+
+        $placeholders = [];
+
+        foreach ($conditions as $column => $value) {
+
+            $column_name = (string)$column; // Used for exception messages
+
+            $column = Identifier::quote($column_name);
+
+            if ($value === null) {
+
+                $sql .= ' AND ' . $column . ' IS NULL';
+
+            } else if (is_array($value)) {
+
+                if (empty($value)) {
+                    throw new QueryException('Unable to build query: no values specified for column (' . $column_name . ')');
+                }
+
+                foreach ($value as $val) {
+                    $placeholders[] = $this->toPlaceholder($val, $column_name);
+                }
+
+                $sql .= ' AND ' . $column . ' IN (' . implode(',', array_fill(0, count($value), '?')) . ')';
+
+            } else {
+
+                $placeholders[] = $this->toPlaceholder($value, $column_name);
+                $sql .= ' AND ' . $column . ' = ?';
+
+            }
+
+        }
+
+        $this->query[self::QUERY_JOINS][] = $sql;
+        $this->join_placeholders = array_merge($this->join_placeholders, $placeholders);
+
+        return $this;
+
+    }
+
+    /**
+     * Get all query parameters, in the order they appear in the query.
+     *
+     * @return array
+     */
+    private function getParameters(): array
+    {
+        return array_merge($this->join_placeholders, $this->placeholders);
+    }
+
+    /**
      * Add INNER JOIN clause to the query.
      *
      * @param string $table
      * @param string $col1
      * @param string $col2
+     * @param array $conditions (Additional conditions joined with AND, as column => value)
      * @return self
+     * @throws QueryException
      */
-    public function innerJoin(string $table, string $col1, string $col2): self
+    public function innerJoin(string $table, string $col1, string $col2, array $conditions = []): self
     {
-        $this->query[self::QUERY_INNER_JOIN][] = ' INNER JOIN ' . $table . ' ON ' . $col1 . ' = ' . $col2;
-        return $this;
+        return $this->addJoin('INNER', $table, $col1, $col2, $conditions);
     }
 
     /**
@@ -83,12 +197,13 @@ class Query
      * @param string $table
      * @param string $col1
      * @param string $col2
+     * @param array $conditions (Additional conditions joined with AND, as column => value)
      * @return self
+     * @throws QueryException
      */
-    public function leftJoin(string $table, string $col1, string $col2): self
+    public function leftJoin(string $table, string $col1, string $col2, array $conditions = []): self
     {
-        $this->query[self::QUERY_LEFT_JOIN][] = ' LEFT JOIN ' . $table . ' ON ' . $col1 . ' = ' . $col2;
-        return $this;
+        return $this->addJoin('LEFT', $table, $col1, $col2, $conditions);
     }
 
     /**
@@ -97,12 +212,95 @@ class Query
      * @param string $table
      * @param string $col1
      * @param string $col2
+     * @param array $conditions (Additional conditions joined with AND, as column => value)
      * @return self
+     * @throws QueryException
      */
-    public function rightJoin(string $table, string $col1, string $col2): self
+    public function rightJoin(string $table, string $col1, string $col2, array $conditions = []): self
     {
-        $this->query[self::QUERY_RIGHT_JOIN][] = ' RIGHT JOIN ' . $table . ' ON ' . $col1 . ' = ' . $col2;
-        return $this;
+        return $this->addJoin('RIGHT', $table, $col1, $col2, $conditions);
+    }
+
+    /**
+     * Validate the keys of a JSON path (KEY->KEY).
+     *
+     * @param string $path
+     * @return string (Path in the format used by MySQL)
+     * @throws QueryException
+     */
+    private function jsonPath(string $path): string
+    {
+
+        $keys = explode('->', $path);
+
+        foreach ($keys as $key) {
+
+            if (!preg_match('/^[A-Za-z0-9_]+\z/', $key)) {
+                throw new QueryException('Unable to build query: invalid JSON key (' . $key . ')');
+            }
+
+        }
+
+        return implode('.', $keys);
+
+    }
+
+    /**
+     * Validate and quote a column, adding the table name if needed (support for joins).
+     *
+     * @param string $column
+     * @return string
+     * @throws QueryException
+     */
+    private function qualify(string $column): string
+    {
+
+        if (!str_contains($column, '.') && $this->table !== '') {
+            $column = $this->table . '.' . $column;
+        }
+
+        return Identifier::quote($column, true);
+
+    }
+
+    /**
+     * Parse column, including JSON keys with the format of COLUMN->KEY.
+     *
+     * @param string $column
+     * @return string
+     * @throws QueryException
+     */
+    private function parseColumn(string $column): string
+    {
+
+        if (str_contains($column, '->')) { // JSON
+
+            $json = explode('->', $column, 2);
+
+            return $this->qualify($json[0]) . "->>'$." . $this->jsonPath($json[1]) . "'";
+
+        }
+
+        return $this->qualify($column);
+
+    }
+
+    /**
+     * Resolve a column, or raw expression, to SQL.
+     *
+     * @param string|Raw $column
+     * @return string
+     * @throws QueryException
+     */
+    private function resolveColumn(string|Raw $column): string
+    {
+
+        if ($column instanceof Raw) {
+            return $column->sql;
+        }
+
+        return $this->parseColumn($column);
+
     }
 
     /**
@@ -112,33 +310,60 @@ class Query
      * The field will be returned as a multidimensional array.
      * JSON fields which do not exist are returned with a value of null.
      *
-     * @param array|string $columns
+     * If no columns are selected, all columns will be returned.
+     *
+     * @param array|string|Raw $columns
      * @return self
+     * @throws QueryException
      */
-    public function select(array|string $columns): self
+    public function select(array|string|Raw $columns): self
     {
 
-        foreach ((array)$columns as $column) {
+        if (!is_array($columns)) {
+            $columns = [$columns];
+        }
 
-            if (!str_contains($column, '.') && $this->table !== '') { // Support for joins
-                $column = $this->table . '.' . $column;
+        foreach ($columns as $column) {
+
+            if ($column instanceof Raw) {
+                $this->query[self::QUERY_COLUMNS][] = $column->sql;
+                continue;
             }
 
-            if (str_contains($column, '->')) { // JSON
+            [$name, $alias] = Identifier::split($column); // Allow for spaces, such as with "... AS x"
 
-                $column_parts = explode(' ', $column, 2); // Allow for spaces, such as with "... AS x"
+            if (str_contains($name, '->')) { // JSON
 
-                $json = explode('->', $column_parts[0], 2);
+                $json = explode('->', $name, 2);
 
-                $column = $json[0] . "->>'$." . str_replace('->', '.', $json[1]) . "'";
+                $sql = $this->qualify($json[0]) . "->>'$." . $this->jsonPath($json[1]) . "'";
 
-                if (isset($column_parts[1])) {
-                    $column = $column . " " . $column_parts[1];
+                if ($alias === null) {
+
+                    $segments = explode('.', $json[0]);
+                    $col = end($segments);
+
+                    $label = $col . '->' . $json[1];
+
+                    $this->json_columns[$label] = array_merge([$col], explode('->', $json[1]));
+
+                    $sql .= ' AS `' . $label . '`'; // Segments have been validated
+
+                } else {
+                    $sql .= ' AS ' . Identifier::quote($alias);
+                }
+
+            } else {
+
+                $sql = $this->qualify($name);
+
+                if ($alias !== null) {
+                    $sql .= ' AS ' . Identifier::quote($alias);
                 }
 
             }
 
-            $this->query[self::QUERY_COLUMNS][] = $column;
+            $this->query[self::QUERY_COLUMNS][] = $sql;
 
         }
 
@@ -146,161 +371,113 @@ class Query
 
     }
 
-    /**
-     * Is value a MySQL function?
-     *
-     * @param string $value
-     * @return bool
-     */
-    private function is_function(string $value): bool
-    {
-
-        // See: https://dev.mysql.com/doc/refman/8.0/en/built-in-function-reference.html
-
-        $mysql_fxs = [
-            'ABS',
-            'ADDDATE',
-            'ADDTIME',
-            'AVG',
-            'BIN',
-            'BIN_TO_UUID',
-            'CAST',
-            'CEIL',
-            'CEILING',
-            'CONVERT',
-            'CONVERT_TZ',
-            'COUNT',
-            'CURDATE',
-            'CURRENT_DATE',
-            'CURRENT_TIME',
-            'CURRENT_TIMESTAMP',
-            'CURTIME',
-            'DATE',
-            'DATE_ADD',
-            'DATE_FORMAT',
-            'DATE_SUB',
-            'DATEDIFF',
-            'EXTRACT',
-            'FLOOR',
-            'FORMAT',
-            'GREATEST',
-            'HEX',
-            'IN',
-            'JSON_CONTAINS',
-            'JSON_CONTAINS_PATH',
-            'JSON_EXTRACT',
-            'JSON_INSERT',
-            'JSON_REMOVE',
-            'JSON_SEARCH',
-            'JSON_SET',
-            'MATCH',
-            'MAX',
-            'MD5',
-            'NOW',
-            'RAND',
-            'ROUND',
-            'SUM',
-            'TIME',
-            'TIME_FORMAT',
-            'TIME_TO_SEC',
-            'TIMEDIFF',
-            'TIMESTAMP',
-            'TIMESTAMPADD',
-            'TIMESTAMPDIFF',
-            'UUID',
-            'UUID_SHORT',
-            'UUID_TO_BIN'
-        ];
-
-        $value_upper = strtoupper($value);
-
-        foreach ($mysql_fxs as $fn) {
-
-            if (str_starts_with($value_upper, $fn . '(')) {
-                return true;
-            }
-
-        }
-
-        return false;
-
-    }
-
-    /**
-     * Parse column.
-     *
-     * @param string $column
-     * @return string
-     */
-    private function parseConditionColumn(string $column): string
-    {
-
-        if (!str_contains($column, '.') && $this->table !== '') { // Support for joins
-
-            $exp = explode('(', $column, 2); // Support for functions
-
-            if (isset($exp[1])) {
-                $column = $exp[0] . '(' . $this->table . '.' . $exp[1];
-            } else {
-                $column = $this->table . '.' . $column;
-            }
-
-            return $column;
-
-        }
-
-        if (str_contains($column, '->')) { // JSON
-
-            $json = explode('->', $column, 2);
-            $column = $json[0] . "->>'$." . str_replace('->', '.', $json[1]) . "'";
-
-        }
-
-        return $column;
-
-    }
-
     /*
      * Operators
      */
-    public const OPERATOR_EQUALS = 'eq';
-    public const OPERATOR_DOES_NOT_EQUAL = '!eq';
-    public const OPERATOR_LESS_THAN = 'lt';
-    public const OPERATOR_GREATER_THAN = 'gt';
-    public const OPERATOR_LESS_THAN_OR_EQUAL = 'le';
-    public const OPERATOR_GREATER_THAN_OR_EQUAL = 'ge';
-    public const OPERATOR_STARTS_WITH = 'sw';
-    public const OPERATOR_DOES_NOT_START_WITH = '!sw';
-    public const OPERATOR_STARTS_WITH_INSENSITIVE = 'isw';
-    public const OPERATOR_DOES_NOT_START_WITH_INSENSITIVE = '!isw';
-    public const OPERATOR_ENDS_WITH = 'ew';
-    public const OPERATOR_DOES_NOT_END_WITH = '!ew';
-    public const OPERATOR_ENDS_WITH_INSENSITIVE = 'iew';
-    public const OPERATOR_DOES_NOT_END_WITH_INSENSITIVE = '!iew';
-    public const OPERATOR_HAS = 'has';
-    public const OPERATOR_DOES_NOT_HAVE = '!has';
-    public const OPERATOR_HAS_INSENSITIVE = 'ihas';
-    public const OPERATOR_DOES_NOT_HAVE_INSENSITIVE = '!ihas';
-    public const OPERATOR_IN = 'in';
-    public const OPERATOR_NOT_IN = '!in';
-    public const OPERATOR_NULL = 'null';
-    public const OPERATOR_NOT_NULL = '!null';
+    public const string OPERATOR_EQUALS = 'eq';
+    public const string OPERATOR_DOES_NOT_EQUAL = '!eq';
+    public const string OPERATOR_LESS_THAN = 'lt';
+    public const string OPERATOR_GREATER_THAN = 'gt';
+    public const string OPERATOR_LESS_THAN_OR_EQUAL = 'le';
+    public const string OPERATOR_GREATER_THAN_OR_EQUAL = 'ge';
+    public const string OPERATOR_STARTS_WITH = 'sw';
+    public const string OPERATOR_DOES_NOT_START_WITH = '!sw';
+    public const string OPERATOR_STARTS_WITH_INSENSITIVE = 'isw';
+    public const string OPERATOR_DOES_NOT_START_WITH_INSENSITIVE = '!isw';
+    public const string OPERATOR_ENDS_WITH = 'ew';
+    public const string OPERATOR_DOES_NOT_END_WITH = '!ew';
+    public const string OPERATOR_ENDS_WITH_INSENSITIVE = 'iew';
+    public const string OPERATOR_DOES_NOT_END_WITH_INSENSITIVE = '!iew';
+    public const string OPERATOR_HAS = 'has';
+    public const string OPERATOR_DOES_NOT_HAVE = '!has';
+    public const string OPERATOR_HAS_INSENSITIVE = 'ihas';
+    public const string OPERATOR_DOES_NOT_HAVE_INSENSITIVE = '!ihas';
+    public const string OPERATOR_IN = 'in';
+    public const string OPERATOR_NOT_IN = '!in';
+    public const string OPERATOR_NULL = 'null';
+    public const string OPERATOR_NOT_NULL = '!null';
 
-    public const VALUE_TRUE = 'true';
-    public const VALUE_FALSE = 'false';
+    public const string VALUE_TRUE = 'true';
+    public const string VALUE_FALSE = 'false';
 
-    public const CONDITION_AND = 'AND';
-    public const CONDITION_OR = 'OR';
+    public const string CONDITION_AND = 'AND';
+    public const string CONDITION_OR = 'OR';
+
+    // Operator => SQL operator
+
+    private const array COMPARISON_OPERATORS = [
+        self::OPERATOR_EQUALS => '=',
+        self::OPERATOR_DOES_NOT_EQUAL => '!=',
+        self::OPERATOR_LESS_THAN => '<',
+        self::OPERATOR_GREATER_THAN => '>',
+        self::OPERATOR_LESS_THAN_OR_EQUAL => '<=',
+        self::OPERATOR_GREATER_THAN_OR_EQUAL => '>='
+    ];
+
+    // Operator => [SQL operator, case-sensitive (BINARY), value prefix, value suffix]
+
+    private const array LIKE_OPERATORS = [
+        self::OPERATOR_STARTS_WITH => ['LIKE', true, '', '%'],
+        self::OPERATOR_DOES_NOT_START_WITH => ['NOT LIKE', true, '', '%'],
+        self::OPERATOR_STARTS_WITH_INSENSITIVE => ['LIKE', false, '', '%'],
+        self::OPERATOR_DOES_NOT_START_WITH_INSENSITIVE => ['NOT LIKE', false, '', '%'],
+        self::OPERATOR_ENDS_WITH => ['LIKE', true, '%', ''],
+        self::OPERATOR_DOES_NOT_END_WITH => ['NOT LIKE', true, '%', ''],
+        self::OPERATOR_ENDS_WITH_INSENSITIVE => ['LIKE', false, '%', ''],
+        self::OPERATOR_DOES_NOT_END_WITH_INSENSITIVE => ['NOT LIKE', false, '%', ''],
+        self::OPERATOR_HAS => ['LIKE', true, '%', '%'],
+        self::OPERATOR_DOES_NOT_HAVE => ['NOT LIKE', true, '%', '%'],
+        self::OPERATOR_HAS_INSENSITIVE => ['LIKE', false, '%', '%'],
+        self::OPERATOR_DOES_NOT_HAVE_INSENSITIVE => ['NOT LIKE', false, '%', '%']
+    ];
+
+    /**
+     * Validate a value to be bound to a placeholder.
+     *
+     * @param mixed $value
+     * @param string $column
+     * @return mixed
+     * @throws QueryException
+     */
+    private function toPlaceholder(mixed $value, string $column): mixed
+    {
+
+        if (is_bool($value)) {
+            return (int)$value;
+        }
+
+        if ($value === null || is_scalar($value)) {
+            return $value;
+        }
+
+        if ($value instanceof Stringable) {
+            return (string)$value;
+        }
+
+        throw new QueryException('Unable to build query: invalid value for column (' . $column . ')');
+
+    }
+
+    /**
+     * Escape the wildcard characters of a LIKE value.
+     *
+     * @param string $value
+     * @return string
+     */
+    private function escapeLike(string $value): string
+    {
+        return addcslashes($value, '\\%_');
+    }
 
     /**
      * @param string $condition (and/or)
-     * @param string $column
+     * @param string|Raw $column
      * @param string $operator
-     * @param $value
+     * @param mixed $value
      * @return void
      * @throws QueryException
      */
-    private function addCondition(string $condition, string $column, string $operator, $value): void
+    private function addCondition(string $condition, string|Raw $column, string $operator, mixed $value): void
     {
 
         if (!isset($this->query[self::QUERY_WHERE])) {
@@ -311,287 +488,96 @@ class Query
             $condition = ' ' . $condition . ' ';
         }
 
-        if (!in_array($operator, [
-            self::OPERATOR_EQUALS,
-            self::OPERATOR_DOES_NOT_EQUAL,
-            self::OPERATOR_LESS_THAN,
-            self::OPERATOR_GREATER_THAN,
-            self::OPERATOR_LESS_THAN_OR_EQUAL,
-            self::OPERATOR_GREATER_THAN_OR_EQUAL,
-            self::OPERATOR_STARTS_WITH,
-            self::OPERATOR_DOES_NOT_START_WITH,
-            self::OPERATOR_STARTS_WITH_INSENSITIVE,
-            self::OPERATOR_DOES_NOT_START_WITH_INSENSITIVE,
-            self::OPERATOR_ENDS_WITH,
-            self::OPERATOR_DOES_NOT_END_WITH,
-            self::OPERATOR_ENDS_WITH_INSENSITIVE,
-            self::OPERATOR_DOES_NOT_END_WITH_INSENSITIVE,
-            self::OPERATOR_HAS,
-            self::OPERATOR_DOES_NOT_HAVE,
-            self::OPERATOR_HAS_INSENSITIVE,
-            self::OPERATOR_DOES_NOT_HAVE_INSENSITIVE,
-            self::OPERATOR_IN,
-            self::OPERATOR_NOT_IN,
-            self::OPERATOR_NULL,
-            self::OPERATOR_NOT_NULL
-        ])) {
-            throw new QueryException('Unable to build query: invalid operator (' . $operator . ') for column (' . $column . ')');
-        }
+        $column_name = (string)$column; // Used for exception messages
 
-        $operator = str_replace([
-            self::OPERATOR_EQUALS,
-            self::OPERATOR_DOES_NOT_EQUAL,
-            self::OPERATOR_LESS_THAN,
-            self::OPERATOR_GREATER_THAN,
-            self::OPERATOR_LESS_THAN_OR_EQUAL,
-            self::OPERATOR_GREATER_THAN_OR_EQUAL
-        ], [
-            '=',
-            '!=',
-            '<',
-            '>',
-            '<=',
-            '>='
-        ], $operator);
-
-        $column = $this->parseConditionColumn($column);
-
-        // Check operators
+        $column = $this->resolveColumn($column);
 
         $placeholders = [];
 
-        switch ($operator) {
+        if (isset(self::COMPARISON_OPERATORS[$operator])) {
 
-            case self::OPERATOR_STARTS_WITH:
+            if ($value === null && $operator === self::OPERATOR_EQUALS) {
 
-                if ($this->is_function($value)) {
-                    $condition .= 'BINARY ' . $column . ' LIKE ' . $value;
-                    break;
+                $condition .= $column . ' IS NULL';
+
+            } else if ($value === null && $operator === self::OPERATOR_DOES_NOT_EQUAL) {
+
+                $condition .= $column . ' IS NOT NULL';
+
+            } else if ($value instanceof Raw) {
+
+                $condition .= $column . ' ' . self::COMPARISON_OPERATORS[$operator] . ' ' . $value->sql;
+
+            } else {
+
+                $placeholders[] = $this->toPlaceholder($value, $column_name);
+                $condition .= $column . ' ' . self::COMPARISON_OPERATORS[$operator] . ' ?';
+
+            }
+
+        } else if (isset(self::LIKE_OPERATORS[$operator])) {
+
+            [$like, $binary, $prefix, $suffix] = self::LIKE_OPERATORS[$operator];
+
+            $condition .= ($binary ? 'BINARY ' : '') . $column . ' ' . $like . ' ';
+
+            if ($value instanceof Raw) {
+
+                $condition .= $value->sql;
+
+            } else {
+
+                $placeholders[] = $prefix . $this->escapeLike((string)$this->toPlaceholder($value, $column_name)) . $suffix;
+                $condition .= '?';
+
+            }
+
+        } else if ($operator === self::OPERATOR_IN || $operator === self::OPERATOR_NOT_IN) {
+
+            $in = $operator === self::OPERATOR_IN ? ' IN (' : ' NOT IN (';
+
+            if ($value instanceof Raw) {
+
+                $condition .= $column . $in . $value->sql . ')';
+
+            } else {
+
+                // Accepts an array, or comma-separated values
+
+                $in_values = is_array($value) ? array_values($value) : explode(',', (string)$value);
+
+                if (empty($in_values)) {
+                    throw new QueryException('Unable to build query: no values specified for column (' . $column_name . ')');
                 }
-
-                $placeholders[] = $value . '%';
-                $condition .= 'BINARY ' . $column . ' LIKE ?';
-                break;
-
-            case self::OPERATOR_DOES_NOT_START_WITH:
-
-                if ($this->is_function($value)) {
-                    $condition .= 'BINARY ' . $column . ' NOT LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = $value . '%';
-                $condition .= 'BINARY ' . $column . ' NOT LIKE ?';
-                break;
-
-            case self::OPERATOR_STARTS_WITH_INSENSITIVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = $value . '%';
-                $condition .= $column . ' LIKE ?';
-                break;
-
-            case self::OPERATOR_DOES_NOT_START_WITH_INSENSITIVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' NOT LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = $value . '%';
-                $condition .= $column . ' NOT LIKE ?';
-                break;
-
-            case self::OPERATOR_ENDS_WITH:
-
-                if ($this->is_function($value)) {
-                    $condition .= 'BINARY ' . $column . ' LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value;
-                $condition .= 'BINARY ' . $column . ' LIKE ?';
-                break;
-
-            case self::OPERATOR_DOES_NOT_END_WITH:
-
-                if ($this->is_function($value)) {
-                    $condition .= 'BINARY ' . $column . ' NOT LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value;
-                $condition .= 'BINARY ' . $column . ' NOT LIKE ?';
-                break;
-
-            case self::OPERATOR_ENDS_WITH_INSENSITIVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value;
-                $condition .= $column . ' LIKE ?';
-                break;
-
-            case self::OPERATOR_DOES_NOT_END_WITH_INSENSITIVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' NOT LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value;
-                $condition .= $column . ' NOT LIKE ?';
-                break;
-
-            case self::OPERATOR_HAS:
-
-                if ($this->is_function($value)) {
-                    $condition .= 'BINARY ' . $column . ' LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value . '%';
-                $condition .= 'BINARY ' . $column . ' LIKE ?';
-                break;
-
-            case self::OPERATOR_DOES_NOT_HAVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= 'BINARY ' . $column . ' NOT LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value . '%';
-                $condition .= 'BINARY ' . $column . ' NOT LIKE ?';
-                break;
-
-            case self::OPERATOR_HAS_INSENSITIVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value . '%';
-                $condition .= $column . ' LIKE ?';
-                break;
-
-            case self::OPERATOR_DOES_NOT_HAVE_INSENSITIVE:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' NOT LIKE ' . $value;
-                    break;
-                }
-
-                $placeholders[] = '%' . $value . '%';
-                $condition .= $column . ' NOT LIKE ?';
-                break;
-
-            case self::OPERATOR_IN:
-
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' IN (' . $value . ')';
-                    break;
-                }
-
-                $in_values = explode(',', $value);
-
-                $in = str_repeat('?,', count($in_values) - 1) . '?';
 
                 foreach ($in_values as $val) {
-
-                    $placeholders[] = $val;
-
+                    $placeholders[] = $this->toPlaceholder($val, $column_name);
                 }
 
-                $condition .= $column . ' IN (' . $in . ')';
+                $condition .= $column . $in . implode(',', array_fill(0, count($in_values), '?')) . ')';
 
-                break;
+            }
 
-            case self::OPERATOR_NOT_IN:
+        } else if ($operator === self::OPERATOR_NULL || $operator === self::OPERATOR_NOT_NULL) {
 
-                if ($this->is_function($value)) {
-                    $condition .= $column . ' NOT IN (' . $value . ')';
-                    break;
-                }
+            $is_true = $value === true || $value === self::VALUE_TRUE;
+            $is_false = $value === false || $value === self::VALUE_FALSE;
 
-                $in_values = explode(',', $value);
+            if (!$is_true && !$is_false) {
+                throw new QueryException('Unable to build query: invalid value for operator (' . $operator . ')');
+            }
 
-                $in = str_repeat('?,', count($in_values) - 1) . '?';
+            $condition .= $column . (($operator === self::OPERATOR_NULL) === $is_true ? ' IS NULL' : ' IS NOT NULL');
 
-                foreach ($in_values as $val) {
+        } else {
 
-                    $placeholders[] = $val;
-
-                }
-
-                $condition .= $column . ' NOT IN (' . $in . ')';
-
-                break;
-
-            case self::OPERATOR_NULL:
-
-                if ($value == self::VALUE_TRUE) {
-
-                    $condition .= $column . ' IS NULL';
-
-                } else if ($value == self::VALUE_FALSE) {
-
-                    $condition .= $column . ' IS NOT NULL';
-
-                } else {
-                    throw new QueryException('Unable to build query: invalid value (' . $value . ') for operator (' . self::OPERATOR_NULL . ')');
-                }
-
-                break;
-
-            case self::OPERATOR_NOT_NULL:
-
-                if ($value == self::VALUE_TRUE) {
-
-                    $condition .= $column . ' IS NOT NULL';
-
-                } else if ($value == self::VALUE_FALSE) {
-
-                    $condition .= $column . ' IS NULL';
-
-                } else {
-                    throw new QueryException('Unable to build query: invalid value (' . $value . ') for operator (' . self::OPERATOR_NOT_NULL . ')');
-                }
-
-                break;
-
-            default:
-
-                if ($value == '') { // Empty string needs no placeholder
-
-                    $condition .= $column . " " . $operator . " ''";
-
-                } else if ($this->is_function($value)) {
-
-                    $condition .= $column . ' ' . $operator . ' ' . $value;
-
-                } else {
-
-                    $placeholders[] = $value;
-                    $condition .= $column . ' ' . $operator . ' ?';
-
-                }
+            throw new QueryException('Unable to build query: invalid operator (' . $operator . ') for column (' . $column_name . ')');
 
         }
 
         if (!isset($this->query[self::QUERY_WHERE])) {
-            //$this->query[self::QUERY_WHERE] = $condition . ')';
             $this->query[self::QUERY_WHERE] = $condition;
         } else {
-            //$this->query[self::QUERY_WHERE] .= $condition . ')';
             $this->query[self::QUERY_WHERE] .= $condition;
         }
 
@@ -632,21 +618,26 @@ class Query
      *
      * The OPERATOR_* constants can be used for this purpose.
      *
-     * The in and !in operators accept multiple comma-separated values.
+     * The in and !in operators accept an array, or multiple comma-separated values.
      *
-     * The "null" and "!null" operators accept one of two values: "true" and "false".
+     * The "null" and "!null" operators accept one of two values: "true" and "false" (or a boolean).
      * The VALUE_* constants can be used for this purpose.
      *
-     * NOTE: Some native MySQL functions can be used as the $value, however, they will be
-     * injected into the query as strings, so they can be vulnerable to SQL injection.
+     * The eq and !eq operators with a null value will check for IS NULL and IS NOT NULL.
      *
-     * @param string $column
+     * Wildcard characters (% and _) within a value used with the starts with, ends with and has operators
+     * are matched literally.
+     *
+     * The column and value can be a raw expression, such as a MySQL function, by using raw().
+     * Raw expressions are injected into the query as-is, so they must never contain user input.
+     *
+     * @param string|Raw $column
      * @param string $operator
      * @param mixed $value
      * @return self
      * @throws QueryException
      */
-    public function where(string $column, string $operator, mixed $value): self
+    public function where(string|Raw $column, string $operator, mixed $value): self
     {
         $this->addCondition(self::CONDITION_AND, $column, $operator, $value);
         return $this;
@@ -657,13 +648,13 @@ class Query
      *
      * See where().
      *
-     * @param string $column
+     * @param string|Raw $column
      * @param string $operator
      * @param mixed $value
      * @return $this
      * @throws QueryException
      */
-    public function orWhere(string $column, string $operator, mixed $value): self
+    public function orWhere(string|Raw $column, string $operator, mixed $value): self
     {
         $this->addCondition(self::CONDITION_OR, $column, $operator, $value);
         return $this;
@@ -685,6 +676,8 @@ class Query
 
         if (!isset($this->query[self::QUERY_WHERE])) {
             $this->query[self::QUERY_WHERE] = ' WHERE (';
+        } else if (str_ends_with($this->query[self::QUERY_WHERE], '(')) { // First item of a group
+            $this->query[self::QUERY_WHERE] .= '(';
         } else {
             $this->query[self::QUERY_WHERE] .= ' ' . $condition . ' (';
         }
@@ -712,8 +705,9 @@ class Query
     /**
      * Adds a GROUP BY clause.
      *
-     * @param array $columns
+     * @param array $columns (Columns, or raw expressions)
      * @return self
+     * @throws QueryException
      */
     public function groupBy(array $columns): self
     {
@@ -722,9 +716,13 @@ class Query
             return $this;
         }
 
-        $string = ' GROUP BY ' . implode(', ', $columns);
+        $groups = [];
 
-        $this->query[self::QUERY_GROUP] = rtrim($string, ', ');
+        foreach ($columns as $column) {
+            $groups[] = $this->resolveColumn($column);
+        }
+
+        $this->query[self::QUERY_GROUP] = ' GROUP BY ' . implode(', ', $groups);
 
         return $this;
 
@@ -739,8 +737,11 @@ class Query
      * If the column type is JSON, keys from within the JSON string can be ordered with the format of COLUMN->KEY.
      * JSON fields which do not exist are treated as null.
      *
+     * Raw expressions will be ordered ascending.
+     *
      * @param array $columns
      * @return self
+     * @throws QueryException
      */
     public function orderBy(array $columns): self
     {
@@ -749,36 +750,37 @@ class Query
             return $this;
         }
 
-        $string = ' ORDER BY ';
+        $sorts = [];
 
         foreach ($columns as $column) {
 
-            if (str_starts_with($column, '-')) {
+            $direction = ' ASC';
 
-                $column = ltrim($column, '-');
+            if (is_string($column)) {
 
-                $column = $this->parseConditionColumn($column);
+                if (str_starts_with($column, '-')) {
 
-                $string .= $column . ' DESC, ';
+                    $column = ltrim($column, '-');
+                    $direction = ' DESC';
 
-            } else {
+                } else {
 
-                /*
-                 * The + character may have been interpreted as a space if the URL
-                 * was not encoded. Therefore, spaces must be trimmed from this string.
-                 */
+                    /*
+                     * The + character may have been interpreted as a space if the URL
+                     * was not encoded. Therefore, spaces must be trimmed from this string.
+                     */
 
-                $column = ltrim(ltrim($column, '+'), ' ');
+                    $column = ltrim(ltrim($column, '+'), ' ');
 
-                $column = $this->parseConditionColumn($column);
-
-                $string .= $column . ' ASC, ';
+                }
 
             }
 
+            $sorts[] = $this->resolveColumn($column) . $direction;
+
         }
 
-        $this->query[self::QUERY_SORT] = rtrim($string, ', ');
+        $this->query[self::QUERY_SORT] = ' ORDER BY ' . implode(', ', $sorts);
 
         return $this;
 
@@ -827,17 +829,32 @@ class Query
     protected function getQuery(): string
     {
 
-        return 'SELECT ' . Arr::get($this->query, self::QUERY_DISTINCT, '')
-            . implode(', ', Arr::get($this->query, self::QUERY_COLUMNS, []))
-            . Arr::get($this->query, self::QUERY_FROM, '')
-            . implode('', Arr::get($this->query, self::QUERY_INNER_JOIN, []))
-            . implode('', Arr::get($this->query, self::QUERY_LEFT_JOIN, []))
-            . implode('', Arr::get($this->query, self::QUERY_RIGHT_JOIN, []))
-            . Arr::get($this->query, self::QUERY_WHERE, '')
-            . Arr::get($this->query, self::QUERY_GROUP, '')
-            . Arr::get($this->query, self::QUERY_SORT, '')
-            . Arr::get($this->query, self::QUERY_LIMIT, '')
-            . Arr::get($this->query, self::QUERY_OFFSET, '');
+        return 'SELECT ' . ($this->query[self::QUERY_DISTINCT] ?? '')
+            . implode(', ', $this->query[self::QUERY_COLUMNS] ?? ['*'])
+            . ($this->query[self::QUERY_FROM] ?? '')
+            . implode('', $this->query[self::QUERY_JOINS] ?? [])
+            . ($this->query[self::QUERY_WHERE] ?? '')
+            . ($this->query[self::QUERY_GROUP] ?? '')
+            . ($this->query[self::QUERY_SORT] ?? '')
+            . ($this->query[self::QUERY_LIMIT] ?? '')
+            . ($this->query[self::QUERY_OFFSET] ?? '');
+
+    }
+
+    /**
+     * Prepare and execute a query.
+     *
+     * @param string $query
+     * @return PDOStatement
+     */
+    private function execute(string $query): PDOStatement
+    {
+
+        $stmt = $this->pdo->prepare($query);
+
+        $stmt->execute($this->getParameters());
+
+        return $stmt;
 
     }
 
@@ -850,23 +867,31 @@ class Query
     private function formatResult(array $result): array
     {
 
-        foreach ($result as $k => $v) {
+        foreach ($this->json_columns as $label => $keys) {
 
-            if (str_contains($k, "->>'$.")) { // JSON
+            if (!array_key_exists($label, $result)) {
+                continue;
+            }
 
-                $arr = explode("->>'$.", rtrim($k, "'"), 2);
-                $col = $arr[0];
+            $value = $result[$label];
 
-                $col_exp = explode('.', $col, 2);
+            unset($result[$label]);
 
-                if (isset($col_exp[1])) {
-                    $col = $col_exp[1];
+            $ref = &$result;
+
+            foreach ($keys as $key) {
+
+                if (!isset($ref[$key]) || !is_array($ref[$key])) {
+                    $ref[$key] = [];
                 }
 
-                Arr::set($result, $col . '.' . $arr[1], $v);
-                unset($result[$k]);
+                $ref = &$ref[$key];
 
             }
+
+            $ref = $value;
+
+            unset($ref);
 
         }
 
@@ -881,17 +906,33 @@ class Query
      */
     public function get(): array
     {
-        $stmt = $this->pdo->prepare($this->getQuery());
 
-        $stmt->execute($this->placeholders);
+        $result = $this->execute($this->getQuery())->fetchAll(PDO::FETCH_ASSOC);
 
-        $result = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        foreach ($result as $k => $v) {
-            $result[$k] = $this->formatResult($v);
+        if (empty($this->json_columns)) {
+            return $result;
         }
 
-        return $result;
+        return array_map([$this, 'formatResult'], $result);
+
+    }
+
+    /**
+     * Get the result set from a table, one row at a time.
+     *
+     * NOTE: To avoid buffering the entire result set in memory,
+     * the PDO connection must be created with PDO::MYSQL_ATTR_USE_BUFFERED_QUERY set to false.
+     *
+     * @return Generator
+     */
+    public function cursor(): Generator
+    {
+
+        $stmt = $this->execute($this->getQuery());
+
+        while (($row = $stmt->fetch(PDO::FETCH_ASSOC)) !== false) {
+            yield $this->formatResult($row);
+        }
 
     }
 
@@ -902,11 +943,8 @@ class Query
      */
     public function row(): mixed
     {
-        $stmt = $this->pdo->prepare($this->getQuery());
 
-        $stmt->execute($this->placeholders);
-
-        $result = $stmt->fetch(PDO::FETCH_ASSOC);
+        $result = $this->execute($this->getQuery())->fetch(PDO::FETCH_ASSOC);
 
         if (is_array($result)) {
             return $this->formatResult($result);
@@ -923,20 +961,24 @@ class Query
      */
     public function single(): mixed
     {
-        $stmt = $this->pdo->prepare($this->getQuery());
-
-        $stmt->execute($this->placeholders);
-
-        return $stmt->fetchColumn();
+        return $this->execute($this->getQuery())->fetchColumn();
     }
 
     /**
-     * Returns last raw query.
+     * Returns last query, optionally with its parameters inserted.
      *
+     * Including parameters is for debugging purposes only, and the result should never be executed.
+     *
+     * @param bool $include_parameters
      * @return string
      */
-    public function getLastQuery(): string
+    public function getLastQuery(bool $include_parameters = false): string
     {
+
+        if ($include_parameters) {
+            return Interpolator::interpolate($this->pdo, $this->getQuery(), $this->getParameters());
+        }
+
         return $this->getQuery();
     }
 
@@ -947,65 +989,57 @@ class Query
      */
     public function getLastParameters(): array
     {
-        return $this->placeholders;
+        return $this->getParameters();
     }
 
-    public const AGGREGATE_AVG = 'AVG';
-    public const AGGREGATE_AVG_DISTINCT = 'AVG_DISTINCT';
-    public const AGGREGATE_COUNT = 'COUNT';
-    public const AGGREGATE_COUNT_DISTINCT = 'COUNT_DISTINCT';
-    public const AGGREGATE_MAX = 'MAX';
-    public const AGGREGATE_MIN = 'MIN';
-    public const AGGREGATE_SUM = 'SUM';
-    public const AGGREGATE_SUM_DISTINCT = 'SUM_DISTINCT';
+    public const string AGGREGATE_AVG = 'AVG';
+    public const string AGGREGATE_AVG_DISTINCT = 'AVG_DISTINCT';
+    public const string AGGREGATE_COUNT = 'COUNT';
+    public const string AGGREGATE_COUNT_DISTINCT = 'COUNT_DISTINCT';
+    public const string AGGREGATE_MAX = 'MAX';
+    public const string AGGREGATE_MIN = 'MIN';
+    public const string AGGREGATE_SUM = 'SUM';
+    public const string AGGREGATE_SUM_DISTINCT = 'SUM_DISTINCT';
+
+    // Aggregate => SQL format
+
+    private const array AGGREGATES = [
+        self::AGGREGATE_AVG => 'AVG(%s)',
+        self::AGGREGATE_AVG_DISTINCT => 'AVG(DISTINCT %s)',
+        self::AGGREGATE_COUNT => 'COUNT(%s)',
+        self::AGGREGATE_COUNT_DISTINCT => 'COUNT(DISTINCT %s)',
+        self::AGGREGATE_MAX => 'MAX(%s)',
+        self::AGGREGATE_MIN => 'MIN(%s)',
+        self::AGGREGATE_SUM => 'SUM(%s)',
+        self::AGGREGATE_SUM_DISTINCT => 'SUM(DISTINCT %s)'
+    ];
 
     /**
      * Return calculation of an aggregate function.
+     *
+     * The query's ORDER BY, LIMIT and OFFSET clauses are not used.
      *
      * @param string $aggregate (Any AGGREGATE_* constant)
      * @param string $column
      * @param int $decimals
      * @return float
+     * @throws QueryException
      */
     public function aggregate(string $aggregate, string $column = '*', int $decimals = 2): float
     {
 
-        $exp = explode('_', $aggregate, 2);
-
-        if (isset($exp[1])) {
-            $select = $exp[0] . '(' . $exp[1] . ' ' . $column . ')';
-        } else {
-            $select = $exp[0] . '(' . $column . ')';
+        if (!isset(self::AGGREGATES[$aggregate])) {
+            throw new QueryException('Unable to build query: invalid aggregate (' . $aggregate . ')');
         }
 
-        $query = 'SELECT ' . $select
-            . Arr::get($this->query, self::QUERY_FROM, '')
-            . implode('', Arr::get($this->query, self::QUERY_INNER_JOIN, []))
-            . implode('', Arr::get($this->query, self::QUERY_LEFT_JOIN, []))
-            . implode('', Arr::get($this->query, self::QUERY_RIGHT_JOIN, []))
-            . Arr::get($this->query, self::QUERY_WHERE, '')
-            . Arr::get($this->query, self::QUERY_GROUP, '')
-            . Arr::get($this->query, self::QUERY_SORT, '');
+        $query = 'SELECT ' . sprintf(self::AGGREGATES[$aggregate], $column === '*' ? '*' : $this->parseColumn($column))
+            . ($this->query[self::QUERY_FROM] ?? '')
+            . implode('', $this->query[self::QUERY_JOINS] ?? [])
+            . ($this->query[self::QUERY_WHERE] ?? '')
+            . ($this->query[self::QUERY_GROUP] ?? '');
 
-        $stmt = $this->pdo->prepare($query);
+        return round((float)$this->execute($query)->fetchColumn(), $decimals);
 
-        $stmt->execute($this->placeholders);
-
-        return round((float)$stmt->fetchColumn(), $decimals);
-
-    }
-
-    /**
-     * Returns total number of rows found for the query without limit restrictions.
-     *
-     * NOTE: To get the number of rows affected by a DELETE, use the Bayfront\SimplePdo\Db->rowCount() method.
-     *
-     * @deprecated Depreciated in favor of aggregate()
-     * @return int
-     */
-    public function getTotalRows(): int
-    {
-        return (int)$this->aggregate(self::AGGREGATE_COUNT);
     }
 
 }

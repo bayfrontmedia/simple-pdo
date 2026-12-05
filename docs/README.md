@@ -8,6 +8,13 @@ a `PDO` instance is required.
 
 For more information on creating a `PDO` instance, see [PDO](pdo.md).
 
+Simple PDO sets the `PDO::ATTR_ERRMODE` attribute of every `PDO` instance it uses to `PDO::ERRMODE_EXCEPTION`,
+so a failed query throws a `PDOException`.
+
+Table and column names (such as those used with `insert`, `update`, `delete`, `count`, `exists` and `sum`)
+must be valid identifiers (letters, numbers, `_` and `$`, not starting with a number, with `.` separating the database or table from the column).
+They are quoted automatically, and a `Bayfront\SimplePdo\Exceptions\QueryException` is thrown for anything else.
+
 ## Query builder
 
 Simple PDO includes a helpful query builder which you may choose to utilize.
@@ -279,7 +286,7 @@ $db->query("INSERT INTO items (name, description, color, quantity, price) VALUES
 
 **Description:**
 
-Returns the result set from a table, or `false` on failure.
+Returns the result set from a table.
 
 **Parameters:**
 
@@ -577,11 +584,13 @@ Cancels a transaction which has begun, and rolls back any modifications since th
 
 **Description:**
 
-Returns last raw query.
+Returns last query, optionally with its parameters inserted.
+
+Including parameters is for debugging purposes only, and the result should never be executed.
 
 **Parameters:**
 
-- None
+- `$include_parameters = false` (bool): Insert parameters into the query
 
 **Returns:**
 
@@ -590,7 +599,7 @@ Returns last raw query.
 **Example:**
 
 ```php
-echo $db->getLastQuery();
+echo $db->getLastQuery(true);
 ```
 
 <hr />
@@ -671,7 +680,7 @@ This is helpful to track queries using the [query builder](query-builder.md).
 **Parameters:**
 
 - `$db_name` (string)
-- `$duration = 0` (float): Microseconds as float
+- `$duration = 0` (float): Seconds as float
 
 **Returns:**
 

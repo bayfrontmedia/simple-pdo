@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Bayfront\SimplePdo;
 
 use Bayfront\SimplePdo\Exceptions\ConfigurationException;
@@ -13,6 +15,8 @@ class DbFactory
     /**
      * Create Simple PDO instance from configuration array.
      *
+     * The first listed connection will be the current database.
+     *
      * @param array $array
      * @return Db
      * @throws ConfigurationException
@@ -22,15 +26,17 @@ class DbFactory
     public static function create(array $array): Db
     {
 
-        $connections = [];
-
-        $current_db_name = null;
+        $db = null;
 
         foreach ($array as $name => $db_config) {
 
             // Check valid adapter
 
-            if (!isset($db_config['adapter']) || !class_exists('Bayfront\SimplePdo\\Adapters\\' . $db_config['adapter'])) {
+            $adapter = 'Bayfront\SimplePdo\Adapters\\' . ($db_config['adapter'] ?? '');
+
+            if (!isset($db_config['adapter'])
+                || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*\z/', (string)$db_config['adapter'])
+                || !is_subclass_of($adapter, AdapterInterface::class)) {
 
                 throw new ConfigurationException('Invalid database configuration (' . $name . '): adapter not specified or does not exist');
 
@@ -38,36 +44,22 @@ class DbFactory
 
             /** @var AdapterInterface $adapter */
 
-            $adapter = 'Bayfront\SimplePdo\Adapters\\' . $db_config['adapter'];
+            $pdo = $adapter::connect($db_config);
 
-            if ($current_db_name === null) { // First listed connection
+            if ($db === null) { // First listed connection
 
-                $current_db_name = $name;
+                $db = new Db($pdo, (string)$name);
 
-                // Create connection
+            } else {
 
-                $pdo = $adapter::connect($db_config);
-
-                // Create Db instance
-
-                $db = new Db($pdo, $name);
-
-            } else { // If not default database
-
-                // Create connection
-
-                $connections[$name] = $adapter::connect($db_config);
+                $db->addConnection($pdo, (string)$name);
 
             }
 
         }
 
-        if (!isset($db)) { // If no databases were listed
+        if ($db === null) { // If no databases were listed
             throw new ConfigurationException('Invalid database configuration: no database specified');
-        }
-
-        foreach ($connections as $name => $pdo) {
-            $db->addConnection($pdo, $name); // Add all additional connections
         }
 
         return $db;

@@ -1,6 +1,7 @@
 # Project-specific
 
 *.log
+.phpunit.result.cache
 
 # Local files
 

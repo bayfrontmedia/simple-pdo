@@ -72,6 +72,10 @@ try {
 }
 ```
 
+The `MySql` adapter also accepts an optional `charset` key (default: `utf8mb4`),
+and an optional `options` array of `PDO` connection options.
+By default, it disables emulated prepared statements and fetches results as associative arrays.
+
 The array keys define the connection names.
 Each name must be unique, and each connection must specify a valid adapter.
 The first listed connection name in the array will be set as the current database.

@@ -23,6 +23,8 @@ $query = new Query($pdo); // $pdo as a PDO instance
 
 **Build query**
 
+- [reset](#reset)
+- [raw](#raw)
 - [table](#table)
 - [distinct](#distinct)
 - [innerJoin](#innerjoin)
@@ -42,12 +44,57 @@ $query = new Query($pdo); // $pdo as a PDO instance
 **Fetch results**
 
 - [get](#get)
+- [cursor](#cursor)
 - [row](#row)
 - [single](#single)
 - [getLastQuery](#getlastquery)
 - [getLastParameters](#getlastparameters)
 - [aggregate](#aggregate)
-- [getTotalRows](#gettotalrows)
+
+<hr />
+
+### reset
+
+**Description:**
+
+Clear all query data so the instance can be used to build a new query.
+To reuse a partially built query, use `clone` instead.
+
+**Parameters:**
+
+- (None)
+
+**Returns:**
+
+- (self)
+
+<hr />
+
+### raw
+
+**Description:**
+
+Static method which marks a string as a raw SQL expression, such as a MySQL function (e.g. `NOW()`).
+
+It is injected into the query as-is, so it must **never** contain user input. Bound values are not supported.
+
+It can be used with [select](#select), [where](#where) (as the column or value), [groupBy](#groupby) and [orderBy](#orderby).
+
+**Parameters:**
+
+- `$sql` (string)
+
+**Returns:**
+
+- (`Bayfront\SimplePdo\Raw`)
+
+**Example:**
+
+```php
+$query->table('items')
+    ->where('created_at', Query::OPERATOR_GREATER_THAN, Query::raw('DATE_SUB(NOW(), INTERVAL 1 DAY)'))
+    ->get();
+```
 
 <hr />
 
@@ -57,6 +104,12 @@ $query = new Query($pdo); // $pdo as a PDO instance
 
 Define the table to query.
 
+An alias can be used with the format of `table alias` or `table AS alias`.
+
+All table and column names used by the query builder must be valid identifiers
+(letters, numbers, `_` and `$`, not starting with a number, with `.` separating the table from the column).
+They are quoted automatically, and a `QueryException` is thrown for anything else.
+
 **Parameters:**
 
 - `$table` (string)
@@ -64,6 +117,10 @@ Define the table to query.
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -94,6 +151,7 @@ Add `INNER JOIN` clause to the query.
 - `$table` (string)
 - `$col1` (string)
 - `$col2` (string)
+- `$conditions = []` (array): Additional conditions joined with `AND`, as `column => value`
 
 **Returns:**
 
@@ -107,11 +165,27 @@ Add `INNER JOIN` clause to the query.
 
 Add `LEFT JOIN` clause to the query.
 
+**Example:**
+
+Additional conditions are bound as parameters:
+
+- A `null` value checks for `IS NULL`
+- An array value checks for `IN`
+- Any other value checks for equality
+
+```php
+$query->leftJoin('vendors', 'items.vendor_id', 'vendors.id', [
+    'vendors.deleted_at' => null,
+    'vendors.tenant_id' => 5
+]);
+```
+
 **Parameters:**
 
 - `$table` (string)
 - `$col1` (string)
 - `$col2` (string)
+- `$conditions = []` (array): Additional conditions joined with `AND`, as `column => value`
 
 **Returns:**
 
@@ -130,6 +204,7 @@ Add `RIGHT JOIN` clause to the query.
 - `$table` (string)
 - `$col1` (string)
 - `$col2` (string)
+- `$conditions = []` (array): Additional conditions joined with `AND`, as `column => value`
 
 **Returns:**
 
@@ -147,13 +222,19 @@ If the column type is `JSON`, keys from within the JSON string can be selected w
 The field will be returned as a multidimensional array.
 JSON fields which do not exist are returned with a value of `null`.
 
+If no columns are selected, all columns will be returned.
+
 **Parameters:**
 
-- `$columns` (string|array)
+- `$columns` (string|array|Raw)
 
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -193,17 +274,23 @@ Available operators are:
 
 The `OPERATOR_*` constants can be used for this purpose.
 
-The `in` and `!in` operators accept multiple comma-separated values.
+The `in` and `!in` operators accept an array, or multiple comma-separated values.
 
-The `null` and `!null` operators accept one of two values: `true` and `false`.
+The `null` and `!null` operators accept one of two values: `true` and `false` (or a boolean).
 The `VALUE_*` constants can be used for this purpose.
 
-> **NOTE:** Some native MySQL functions can be used as the `$value`, however, they will be
-> injected into the query as strings, so they can be vulnerable to SQL injection. 
+The `eq` and `!eq` operators with a `null` value will check for `IS NULL` and `IS NOT NULL`.
+
+Wildcard characters (`%` and `_`) within a value used with the starts with, ends with and has operators are matched literally.
+
+The column and value can be a raw expression, such as a MySQL function, by using [raw](#raw).
+
+> **NOTE:** Raw expressions are injected into the query as-is, so they must never contain user input.
+> Any other value is bound as a parameter, even if it looks like a function.
 
 **Parameters:**
 
-- `$column` (string)
+- `$column` (string|Raw)
 - `$operator` (string)
 - `$value` (mixed)
 
@@ -248,6 +335,7 @@ See [where](#where).
 Start new clause with opening parentheses.
 
 The `$condition` must be one of `AND` or `OR`.
+When the group is the first item of another group, the `$condition` is not used.
 The `CONDITION_AND` and `CONDITION_OR` constants can be used for this purpose.
 
 **Parameters:**
@@ -288,11 +376,15 @@ Adds a `GROUP BY` clause.
 
 **Parameters:**
 
-- `$columns` (array)
+- `$columns` (array): Columns, or [raw](#raw) expressions
 
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -308,6 +400,8 @@ Values in the `$columns` array prefixed with a `-` will be ordered descending.
 If the column type is `JSON`, keys from within the JSON string can be ordered with the format of `COLUMN->KEY`.
 JSON fields which do not exist are treated as `null`.
 
+[Raw](#raw) expressions will be ordered ascending.
+
 **Parameters:**
 
 - `$columns` (array)
@@ -315,6 +409,10 @@ JSON fields which do not exist are treated as `null`.
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -382,6 +480,25 @@ Get the result set from a table.
 
 <hr />
 
+### cursor
+
+**Description:**
+
+Get the result set from a table, one row at a time as a `Generator`.
+
+> **NOTE:** To avoid buffering the entire result set in memory, the `PDO` connection
+> must be created with `PDO::MYSQL_ATTR_USE_BUFFERED_QUERY` set to `false`.
+
+**Parameters:**
+
+- (None)
+
+**Returns:**
+
+- (Generator)
+
+<hr />
+
 ### row
 
 **Description:**
@@ -419,11 +536,13 @@ If more than one field was defined by [select](#select), the first field will be
 
 **Description:**
 
-Returns last raw query.
+Returns last query, optionally with its parameters inserted.
+
+Including parameters is for debugging purposes only, and the result should never be executed.
 
 **Parameters:**
 
-- (None)
+- `$include_parameters = false` (bool): Insert parameters into the query
 
 **Returns:**
 
@@ -466,6 +585,8 @@ Available aggregate functions are:
 
 The `AGGREGATE_*` constants can be used for this purpose.
 
+The query's `ORDER BY`, `LIMIT` and `OFFSET` clauses are not used.
+
 **Parameters:**
 
 - `$aggregate` (string): Any valid aggregate function
@@ -476,25 +597,9 @@ The `AGGREGATE_*` constants can be used for this purpose.
 
 - (float)
 
-<hr />
+**Throws:**
 
-### getTotalRows
-
-**Description:**
-
-Returns total number of rows found for the query without limit restrictions.
-
-NOTE: To get the number of rows affected by a `DELETE`, use the [Bayfront\SimplePdo\Db->rowCount()](README.md#rowcount) method.
-
-This method is depreciated in favor of [aggregate](#aggregate).
-
-**Parameters:**
-
-- (None)
-
-**Returns:**
-
-- (int)
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 ## Examples
 

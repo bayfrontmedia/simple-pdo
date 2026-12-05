@@ -26,6 +26,9 @@ which may throw the following exceptions on failure:
 - `Bayfront\SimplePdo\Exceptions\ConfigurationException`- Invalid adapter configuration
 - `Bayfront\SimplePdo\Exceptions\UnableToConnectException`- Unable to connect to database
 
+The `UnableToConnectException` message is generic to avoid exposing connection details.
+The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed.
+
 ```php
 use Bayfront\SimplePdo\Adapters\MySql;
 use Bayfront\SimplePdo\Exceptions\SimplePDOException;
@@ -36,6 +39,7 @@ $config = [
     'database' => 'DB_TO_USE',
     'user' => 'DB_USER',
     'password' => 'DB_USER_PASSWORD',
+    'charset' => 'utf8mb4', // Optional
     'options' => [] // Optional key => value array of connection options
 ];
 
