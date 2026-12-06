@@ -1,11 +1,16 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Bayfront\SimplePdo;
 
 use PDO;
+use Stringable;
 
 /**
  * Inserts query parameters into a prepared query for debugging purposes.
+ *
+ * @internal
  */
 final class Interpolator
 {
@@ -17,7 +22,7 @@ final class Interpolator
      *
      * @param PDO $pdo
      * @param string $query
-     * @param array $params
+     * @param array<mixed> $params
      * @return string
      */
     public static function interpolate(PDO $pdo, string $query, array $params): string
@@ -27,21 +32,30 @@ final class Interpolator
             return $query;
         }
 
+        $values = [];
+
+        foreach ($params as $key => $value) { // Named placeholders may be given with or without a leading ":"
+            $values[is_string($key) ? ltrim($key, ':') : $key] = $value;
+        }
+
         $position = 0;
 
-        return preg_replace_callback('/\?|:(\w+)/', function (array $matches) use ($params, $pdo, &$position): string {
+        return (string)preg_replace_callback('/\?|:(\w+)/', function (array $matches) use ($values, $pdo, &$position): string {
 
-            $key = $matches[0] === '?' ? $position++ : $matches[1];
+            $key = $matches[0] === '?' ? $position++ : ($matches[1] ?? '');
 
-            if (!array_key_exists($key, $params)) {
+            if (!array_key_exists($key, $values)) {
                 return $matches[0];
             }
 
+            $value = $values[$key];
+
             return match (true) {
-                is_null($params[$key]) => 'NULL',
-                is_bool($params[$key]) => $params[$key] ? '1' : '0',
-                is_int($params[$key]), is_float($params[$key]) => (string)$params[$key],
-                default => $pdo->quote((string)$params[$key]),
+                $value === null => 'NULL',
+                is_bool($value) => $value ? '1' : '0',
+                is_int($value), is_float($value) => (string)$value,
+                is_string($value), $value instanceof Stringable => (string)$pdo->quote((string)$value),
+                default => $matches[0]
             };
 
         }, $query);

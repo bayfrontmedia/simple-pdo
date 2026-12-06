@@ -12,12 +12,36 @@ use Bayfront\SimplePdo\Interfaces\AdapterInterface;
 class DbFactory
 {
 
+    private const string ADAPTER_NAMESPACE = 'Bayfront\SimplePdo\Adapters\\';
+
+    /**
+     * Resolve the class name of an adapter.
+     *
+     * The adapter can be the name of an included adapter (such as "MySql"),
+     * or the fully qualified class name of a custom adapter.
+     *
+     * @param mixed $adapter
+     * @return class-string<AdapterInterface>|null
+     */
+    private static function resolveAdapter(mixed $adapter): ?string
+    {
+
+        if (!is_string($adapter) || !preg_match('/^\\\\?[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)*\z/', $adapter)) {
+            return null;
+        }
+
+        $class = str_contains($adapter, '\\') ? ltrim($adapter, '\\') : self::ADAPTER_NAMESPACE . $adapter;
+
+        return is_subclass_of($class, AdapterInterface::class) ? $class : null;
+
+    }
+
     /**
      * Create Simple PDO instance from configuration array.
      *
      * The first listed connection will be the current database.
      *
-     * @param array $array
+     * @param array<mixed> $array Connection name => adapter configuration
      * @return Db
      * @throws ConfigurationException
      * @throws InvalidDatabaseException
@@ -30,30 +54,18 @@ class DbFactory
 
         foreach ($array as $name => $db_config) {
 
-            // Check valid adapter
+            $name = (string)$name;
 
-            $adapter = 'Bayfront\SimplePdo\Adapters\\' . ($db_config['adapter'] ?? '');
-
-            if (!isset($db_config['adapter'])
-                || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*\z/', (string)$db_config['adapter'])
-                || !is_subclass_of($adapter, AdapterInterface::class)) {
-
+            if (!is_array($db_config) || ($adapter = self::resolveAdapter($db_config['adapter'] ?? null)) === null) {
                 throw new ConfigurationException('Invalid database configuration (' . $name . '): adapter not specified or does not exist');
-
             }
-
-            /** @var AdapterInterface $adapter */
 
             $pdo = $adapter::connect($db_config);
 
             if ($db === null) { // First listed connection
-
-                $db = new Db($pdo, (string)$name);
-
+                $db = new Db($pdo, $name);
             } else {
-
-                $db->addConnection($pdo, (string)$name);
-
+                $db->addConnection($pdo, $name);
             }
 
         }

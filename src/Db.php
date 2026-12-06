@@ -6,16 +6,27 @@ namespace Bayfront\SimplePdo;
 
 use Bayfront\SimplePdo\Exceptions\InvalidDatabaseException;
 use Bayfront\SimplePdo\Exceptions\QueryException;
+use Bayfront\SimplePdo\Exceptions\TransactionException;
+use Closure;
 use PDO;
+use PDOException;
 use PDOStatement;
+use Throwable;
 
 class Db
 {
 
-    private array $db_connections = []; // Db connections as PDO objects
-    private string $current_db_name;
-
     public const string DB_DEFAULT = 'default';
+
+    /**
+     * Used in place of conditions to update or delete all rows of a table.
+     */
+    public const string ALL_ROWS = '*';
+
+    /** @var array<string, PDO> Db connections as PDO objects */
+    private array $db_connections = [];
+
+    private string $current_db_name;
 
     /**
      * Constructor.
@@ -30,6 +41,7 @@ class Db
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); // Throw exceptions
         $this->db_connections[$db_name] = $pdo;
         $this->current_db_name = $db_name;
+        $this->last_db_name = $db_name;
     }
 
     /*
@@ -42,8 +54,8 @@ class Db
      * Add a PDO instance.
      *
      * @param PDO $pdo
-     * @param string $db_name (Name must be unique)
-     * @param bool $make_current (Use this connection for all subsequent queries)
+     * @param string $db_name Name must be unique
+     * @param bool $make_current Use this connection for all subsequent queries
      * @return self
      * @throws InvalidDatabaseException
      */
@@ -58,7 +70,7 @@ class Db
 
         $this->db_connections[$db_name] = $pdo;
 
-        if (true === $make_current) {
+        if ($make_current) {
             $this->current_db_name = $db_name;
         }
 
@@ -89,22 +101,18 @@ class Db
     /**
      * Returns the raw PDO instance of a given database.
      *
-     * @param string $db_name (Leaving this parameter blank will return the PDO instance of the current database)
+     * @param string $db_name Leaving this parameter blank will return the PDO instance of the current database
      * @return PDO
      * @throws InvalidDatabaseException
      */
     public function getConnection(string $db_name = ''): PDO
     {
 
-        if ($db_name == '') {
+        if ($db_name === '') {
             $db_name = $this->current_db_name;
         }
 
-        if (isset($this->db_connections[$db_name])) {
-            return $this->db_connections[$db_name];
-        }
-
-        throw new InvalidDatabaseException('Database is not defined');
+        return $this->db_connections[$db_name] ?? throw new InvalidDatabaseException('Database is not defined');
 
     }
 
@@ -131,7 +139,7 @@ class Db
     /**
      * Returns array of all database connection names.
      *
-     * @return array
+     * @return list<string>
      */
     public function getConnectionNames(): array
     {
@@ -155,98 +163,87 @@ class Db
      * |--------------------------------------------------------------------------
      */
 
-    private ?PDOStatement $stmt = NULL; // PDOStatement object
     private string $last_query = ''; // Last prepared query
+    private string $last_db_name; // Connection used by the last query
+
+    /** @var array<mixed> */
     private array $parameters = [];
-    private array $query_stats = []; // Number of queries and total duration for each database
+
+    private int $row_count = 0; // Rows affected by the last query
+
+    /** @var array<string, array{count: int, time: float}> Number of queries and total duration for each database */
+    private array $query_stats = [];
+
+    private ?string $transaction_db_name = null; // Connection used by the current transaction
 
     /**
-     * Prepare and execute a query, optionally fetching its result,
+     * Returns a closure which records the duration of a query for a given database.
+     *
+     * @param string $db_name
+     * @return Closure(float): void
+     */
+    private function recorder(string $db_name): Closure
+    {
+        return function (float $duration) use ($db_name): void {
+            $this->query_stats[$db_name]['count'] = ($this->query_stats[$db_name]['count'] ?? 0) + 1;
+            $this->query_stats[$db_name]['time'] = ($this->query_stats[$db_name]['time'] ?? 0.0) + $duration;
+        };
+    }
+
+    /**
+     * Prepare and execute a query on the current connection, optionally fetching its result,
      * and record the query duration even if it fails.
      *
+     * The statement is released once the result has been fetched.
+     *
      * @param string $query
-     * @param array $params
-     * @param callable|null $fetch (Receives the executed PDOStatement and returns the result)
+     * @param array<mixed> $params
+     * @param (Closure(PDOStatement): mixed)|null $fetch Receives the executed statement and returns the result
      * @return mixed
+     * @throws QueryException
      */
-    private function run(string $query, array $params = [], ?callable $fetch = NULL): mixed
+    private function run(string $query, array $params = [], ?Closure $fetch = null): mixed
     {
 
-        $start = hrtime(true);
-
-        $this->stmt = NULL;
         $this->last_query = $query;
+        $this->last_db_name = $this->current_db_name;
         $this->parameters = $params;
+        $this->row_count = 0;
 
-        try {
+        $stmt = Executor::execute($this->getCurrentConnection(), $query, $params, $this->recorder($this->current_db_name));
 
-            $this->stmt = $this->prepare($query);
+        $result = $fetch === null ? true : $fetch($stmt);
 
-            $this->bindParams($params);
+        $this->row_count = $stmt->rowCount();
 
-            $executed = $this->stmt->execute();
+        $stmt->closeCursor();
 
-            if (NULL === $fetch) {
-                return $executed;
-            }
-
-            return $fetch($this->stmt);
-
-        } finally {
-
-            $this->setQueryTime($this->current_db_name, (hrtime(true) - $start) / 1e9); // Record query duration
-
-        }
+        return $result;
 
     }
 
     /**
-     * Prepares a statement for execution and returns a statement object.
+     * Convert a numeric value returned by the database to a number.
      *
-     * @param string $query
-     * @return PDOStatement
+     * @param mixed $value
+     * @return int|float
      */
-    private function prepare(string $query): PDOStatement
-    {
-        return $this->getCurrentConnection()->prepare($query); // PDOStatement object
-    }
-
-    /**
-     * Binds multiple values to parameters from placeholders,
-     * and sets the most applicable data type for the parameter.
-     *
-     * @param array $params
-     * @return void
-     */
-    private function bindParams(array $params): void
+    private static function toNumber(mixed $value): int|float
     {
 
-        foreach ($params as $placeholder => $value) {
-
-            if (is_int($placeholder)) {
-                $placeholder = $placeholder + 1;
-            } else {
-                $placeholder = ':' . $placeholder;
-            }
-
-            $type = match (true) {
-                is_bool($value) => PDO::PARAM_BOOL,
-                is_null($value) => PDO::PARAM_NULL,
-                is_int($value) => PDO::PARAM_INT,
-                default => PDO::PARAM_STR,
-            };
-
-            $this->stmt->bindValue($placeholder, $value, $type);
-
-        }
+        return match (true) {
+            is_int($value), is_float($value) => $value,
+            is_numeric($value) => $value + 0,
+            default => 0
+        };
 
     }
 
     /**
      * Builds a WHERE clause from key = value conditions.
      *
-     * @param array $conditions
-     * @return array (WHERE clause and its parameters)
+     * @param array<mixed> $conditions
+     * @return array{string, list<mixed>} WHERE clause and its parameters
      * @throws QueryException
      */
     private function buildWhere(array $conditions): array
@@ -281,31 +278,59 @@ class Db
     }
 
     /**
+     * Builds a WHERE clause for queries which modify rows.
+     *
+     * To prevent modifying all rows by mistake, conditions are required unless Db::ALL_ROWS is given.
+     *
+     * @param array<mixed>|string $conditions
+     * @return array{string, list<mixed>} WHERE clause and its parameters
+     * @throws QueryException
+     */
+    private function buildRequiredWhere(array|string $conditions): array
+    {
+
+        if ($conditions === self::ALL_ROWS) {
+            return ['', []];
+        }
+
+        if (!is_array($conditions) || empty($conditions)) {
+            throw new QueryException('Unable to build query: no conditions specified (use Db::ALL_ROWS to affect all rows)');
+        }
+
+        return $this->buildWhere($conditions);
+
+    }
+
+    /**
      * Execute a query.
      *
      * @param string $query
-     * @param array $params
+     * @param array<mixed> $params
      * @return bool
+     * @throws QueryException
      */
     public function query(string $query, array $params = []): bool
     {
-        return $this->run($query, $params);
+        $this->run($query, $params);
+        return true;
     }
 
     /**
      * Returns the result set from a table.
      *
      * @param string $query
-     * @param array $params
-     * @param bool $return_array (When false, the result set will be returned as an object)
-     * @return mixed
+     * @param array<mixed> $params
+     * @param bool $return_array When false, each row will be returned as an object
+     * @return array<mixed>
+     * @throws QueryException
      */
-    public function select(string $query, array $params = [], bool $return_array = true): mixed
+    public function select(string $query, array $params = [], bool $return_array = true): array
     {
 
         $mode = $return_array ? PDO::FETCH_ASSOC : PDO::FETCH_OBJ;
 
-        return $this->run($query, $params, fn(PDOStatement $stmt) => $stmt->fetchAll($mode));
+        /** @var array<mixed> */
+        return $this->run($query, $params, fn(PDOStatement $stmt): array => $stmt->fetchAll($mode));
 
     }
 
@@ -313,16 +338,17 @@ class Db
      * Returns a single row from a table, or false if not existing.
      *
      * @param string $query
-     * @param array $params
-     * @param bool $return_array (When false, the result set will be returned as an object)
+     * @param array<mixed> $params
+     * @param bool $return_array When false, the row will be returned as an object
      * @return mixed
+     * @throws QueryException
      */
     public function row(string $query, array $params = [], bool $return_array = true): mixed
     {
 
         $mode = $return_array ? PDO::FETCH_ASSOC : PDO::FETCH_OBJ;
 
-        return $this->run($query, $params, fn(PDOStatement $stmt) => $stmt->fetch($mode));
+        return $this->run($query, $params, fn(PDOStatement $stmt): mixed => $stmt->fetch($mode));
 
     }
 
@@ -330,26 +356,43 @@ class Db
      * Returns a single column from a single row of a table, or false if not existing.
      *
      * @param string $query
-     * @param array $params
+     * @param array<mixed> $params
      * @return mixed
+     * @throws QueryException
      */
     public function single(string $query, array $params = []): mixed
     {
-        return $this->run($query, $params, fn(PDOStatement $stmt) => $stmt->fetchColumn());
+        return $this->run($query, $params, fn(PDOStatement $stmt): mixed => $stmt->fetchColumn());
+    }
+
+    /**
+     * Returns a query builder for a table, using the current connection.
+     *
+     * The duration of each query it executes is recorded, and available using getQueryTime() and getTotalQueries().
+     *
+     * @param string $table An alias can be used with the format of "table alias" or "table AS alias"
+     * @return Query
+     * @throws QueryException
+     */
+    public function table(string $table): Query
+    {
+        return new Query($this->getCurrentConnection(), $this->recorder($this->current_db_name))->table($table);
     }
 
     /**
      * Inserts a new row.
      *
+     * When $overwrite is true, the values of an existing row with the same primary or unique key are updated instead.
+     *
      * Table and column names must be valid identifiers.
      *
      * @param string $table
-     * @param array $values
-     * @param bool $overwrite (Overwrite preexisting values if they exist)
+     * @param array<mixed> $values Column => value
+     * @param bool $overwrite Overwrite preexisting values if they exist
      * @return bool
      * @throws QueryException
      */
-    public function insert(string $table, array $values, bool $overwrite = true): bool
+    public function insert(string $table, array $values, bool $overwrite = false): bool
     {
 
         if (empty($values)) {
@@ -366,34 +409,40 @@ class Db
             . ' (' . implode(', ', $columns) . ') VALUES ('
             . implode(', ', array_fill(0, count($values), '?')) . ')';
 
-        if (true === $overwrite) {
+        if ($overwrite) {
 
             $updates = [];
 
             foreach ($columns as $column) {
-                $updates[] = $column . ' = VALUES(' . $column . ')';
+                $updates[] = $column . ' = `new_row`.' . $column;
             }
 
-            $query .= ' ON DUPLICATE KEY UPDATE ' . implode(', ', $updates);
+            $query .= ' AS `new_row` ON DUPLICATE KEY UPDATE ' . implode(', ', $updates);
 
         }
 
-        return $this->run($query, array_values($values));
+        return $this->query($query, array_values($values));
 
     }
 
     /**
-     * Updates an existing row.
+     * Updates existing row(s).
+     *
+     * Returns true if any rows matched the conditions.
+     * When using the MySql adapter, this includes rows which already had the given values.
+     *
+     * To prevent updating all rows by mistake, conditions are required.
+     * To update all rows of the table, use Db::ALL_ROWS in place of the conditions.
      *
      * Table and column names must be valid identifiers.
      *
      * @param string $table
-     * @param array $values
-     * @param array $conditions (Where key = value)
+     * @param array<mixed> $values Column => value
+     * @param array<mixed>|string $conditions Where key = value, or Db::ALL_ROWS to update all rows
      * @return bool
      * @throws QueryException
      */
-    public function update(string $table, array $values, array $conditions): bool
+    public function update(string $table, array $values, array|string $conditions): bool
     {
 
         if (empty($values)) {
@@ -406,42 +455,43 @@ class Db
             $set[] = Identifier::quote((string)$column) . ' = ?';
         }
 
-        [$where, $where_params] = $this->buildWhere($conditions);
+        [$where, $where_params] = $this->buildRequiredWhere($conditions);
 
         $query = 'UPDATE ' . Identifier::quote($table) . ' SET ' . implode(', ', $set) . $where;
 
-        // Return bool if rows were actually updated
+        $this->run($query, [...array_values($values), ...$where_params]);
 
-        return $this->run($query, array_merge(array_values($values), $where_params), fn(PDOStatement $stmt) => $stmt->rowCount() > 0);
+        return $this->row_count > 0;
 
     }
 
     /**
      * Deletes row(s).
      *
-     * NOTE: Leaving the $conditions array empty will delete all rows of the table, so use with caution!
+     * Returns true if any rows were deleted.
      *
-     * For this reason, the $conditions array must be passed to this method as an added precaution.
+     * To prevent deleting all rows by mistake, conditions are required.
+     * To delete all rows of the table, use Db::ALL_ROWS in place of the conditions.
      *
      * Table and column names must be valid identifiers.
      *
      * @param string $table
-     * @param array $conditions (Where key = value)
+     * @param array<mixed>|string $conditions Where key = value, or Db::ALL_ROWS to delete all rows
      * @return bool
      * @throws QueryException
      */
-    public function delete(string $table, array $conditions): bool
+    public function delete(string $table, array|string $conditions): bool
     {
 
-        [$where, $params] = $this->buildWhere($conditions);
+        [$where, $params] = $this->buildRequiredWhere($conditions);
 
         /** @noinspection SqlWithoutWhere */
 
         $query = 'DELETE FROM ' . Identifier::quote($table) . $where;
 
-        // Return bool if rows were actually deleted
+        $this->run($query, $params);
 
-        return $this->run($query, $params, fn(PDOStatement $stmt) => $stmt->rowCount() > 0);
+        return $this->row_count > 0;
 
     }
 
@@ -449,7 +499,7 @@ class Db
      * Returns number of rows in a table that matches given conditions.
      *
      * @param string $table
-     * @param array $conditions (Where key = value)
+     * @param array<mixed> $conditions Where key = value
      * @return int
      * @throws QueryException
      */
@@ -460,7 +510,7 @@ class Db
 
         $query = 'SELECT COUNT(*) FROM ' . Identifier::quote($table) . $where;
 
-        return (int)$this->run($query, $params, fn(PDOStatement $stmt) => $stmt->fetchColumn());
+        return (int)self::toNumber($this->single($query, $params));
 
     }
 
@@ -468,7 +518,7 @@ class Db
      * Checks if rows exist in a table that matches given conditions.
      *
      * @param string $table
-     * @param array $conditions (Where key = value)
+     * @param array<mixed> $conditions Where key = value
      * @return bool
      * @throws QueryException
      */
@@ -479,51 +529,140 @@ class Db
 
         $query = 'SELECT 1 FROM ' . Identifier::quote($table) . $where . ' LIMIT 1';
 
-        return $this->run($query, $params, fn(PDOStatement $stmt) => $stmt->fetchColumn() !== false);
+        return $this->single($query, $params) !== false;
 
     }
 
     /**
      * Returns sum of column in a table that matches given conditions.
      *
+     * Returns a float if the sum has a fractional part, and 0 if there are no matching rows.
+     *
      * @param string $table
      * @param string $column
-     * @param array $conditions (Where key = value)
-     * @return int
+     * @param array<mixed> $conditions Where key = value
+     * @return int|float
      * @throws QueryException
      */
-    public function sum(string $table, string $column, array $conditions = []): int
+    public function sum(string $table, string $column, array $conditions = []): int|float
     {
 
         [$where, $params] = $this->buildWhere($conditions);
 
         $query = 'SELECT SUM(' . Identifier::quote($column) . ') FROM ' . Identifier::quote($table) . $where;
 
-        return (int)$this->run($query, $params, fn(PDOStatement $stmt) => $stmt->fetchColumn());
+        return self::toNumber($this->single($query, $params));
+
+    }
+
+    /*
+     * |--------------------------------------------------------------------------
+     * | Transactions
+     * |--------------------------------------------------------------------------
+     */
+
+    /**
+     * Returns the connection used by the current transaction, or the current connection.
+     *
+     * @return PDO
+     */
+    private function getTransactionConnection(): PDO
+    {
+        return $this->db_connections[$this->transaction_db_name ?? $this->current_db_name];
+    }
+
+    /**
+     * Execute a callback within a transaction.
+     *
+     * The transaction is committed when the callback returns, or rolled back if it throws (and the exception is rethrown).
+     * The transaction uses the current connection, which is restored once the callback finishes.
+     *
+     * @template T
+     * @param callable(self): T $callback Receives the Db instance
+     * @return T The value returned by the callback
+     * @throws TransactionException
+     * @throws Throwable Anything thrown by the callback, after the transaction is rolled back
+     */
+    public function transaction(callable $callback): mixed
+    {
+
+        $db_name = $this->current_db_name;
+
+        $this->beginTransaction();
+
+        try {
+
+            $result = $callback($this);
+
+            $this->commitTransaction();
+
+            return $result;
+
+        } catch (Throwable $e) {
+
+            if ($this->inTransaction()) {
+                $this->rollbackTransaction();
+            }
+
+            throw $e;
+
+        } finally {
+
+            $this->current_db_name = $db_name;
+
+        }
 
     }
 
     /**
-     * Begins a transaction.
+     * Begins a transaction on the current connection.
      *
      * Once a transaction has begun, all database modifications across multiple queries
-     * will be rolled back if any fail, or if cancelled by calling cancelTransaction().
+     * will be rolled back if cancelled by calling rollbackTransaction().
+     *
+     * The transaction is committed or rolled back on the same connection,
+     * even if a different connection is used in the meantime.
+     * Using transaction() is recommended, as it commits or rolls back automatically.
      *
      * @return bool
+     * @throws TransactionException
      */
     public function beginTransaction(): bool
     {
-        return $this->getCurrentConnection()->beginTransaction();
+
+        if ($this->inTransaction()) {
+            throw new TransactionException('Unable to begin transaction: a transaction has already begun');
+        }
+
+        try {
+            $result = $this->getCurrentConnection()->beginTransaction();
+        } catch (PDOException $e) {
+            throw new TransactionException('Unable to begin transaction', 0, $e);
+        }
+
+        $this->transaction_db_name = $this->current_db_name;
+
+        return $result;
+
     }
 
     /**
      * Commits a transaction.
      *
      * @return bool
+     * @throws TransactionException
      */
     public function commitTransaction(): bool
     {
-        return $this->getCurrentConnection()->commit();
+
+        try {
+            return $this->getTransactionConnection()->commit();
+        } catch (PDOException $e) {
+            throw new TransactionException('Unable to commit transaction', 0, $e);
+        } finally {
+            $this->transaction_db_name = null;
+        }
+
     }
 
     /**
@@ -531,10 +670,29 @@ class Db
      * since the transaction began.
      *
      * @return bool
+     * @throws TransactionException
      */
     public function rollbackTransaction(): bool
     {
-        return $this->getCurrentConnection()->rollback();
+
+        try {
+            return $this->getTransactionConnection()->rollBack();
+        } catch (PDOException $e) {
+            throw new TransactionException('Unable to roll back transaction', 0, $e);
+        } finally {
+            $this->transaction_db_name = null;
+        }
+
+    }
+
+    /**
+     * Checks if a transaction is active.
+     *
+     * @return bool
+     */
+    public function inTransaction(): bool
+    {
+        return $this->getTransactionConnection()->inTransaction();
     }
 
     /*
@@ -548,23 +706,24 @@ class Db
      *
      * Including parameters is for debugging purposes only, and the result should never be executed.
      *
-     * @param bool $include_parameters
+     * @param bool $include_parameters Insert parameters into the query
      * @return string
      */
     public function getLastQuery(bool $include_parameters = false): string
     {
 
         if ($include_parameters) {
-            return Interpolator::interpolate($this->getCurrentConnection(), $this->last_query, $this->parameters);
+            return Interpolator::interpolate($this->db_connections[$this->last_db_name], $this->last_query, $this->parameters);
         }
 
         return $this->last_query;
+
     }
 
     /**
      * Returns last query parameters.
      *
-     * @return array
+     * @return array<mixed>
      */
     public function getLastParameters(): array
     {
@@ -578,13 +737,7 @@ class Db
      */
     public function rowCount(): int
     {
-
-        if (NULL === $this->stmt) {
-            return 0;
-        }
-
-        return $this->stmt->rowCount();
-
+        return $this->row_count;
     }
 
     /**
@@ -594,34 +747,21 @@ class Db
      */
     public function lastInsertId(): string
     {
-        return $this->getCurrentConnection()->lastInsertId();
+        return (string)$this->getCurrentConnection()->lastInsertId();
     }
 
     /**
-     * Add query time to be tracked using getQueryTime and getTotalQueries.
-     * This is helpful to track queries using the query builder.
+     * Returns the total time elapsed in seconds for all queries executed for a given database,
+     * including queries executed by query builders created with table().
      *
-     * @param string $db_name
-     * @param float $duration (Seconds as float)
-     * @return void
-     */
-    public function setQueryTime(string $db_name, float $duration = 0): void
-    {
-        $this->query_stats[$db_name]['count'] = ($this->query_stats[$db_name]['count'] ?? 0) + 1;
-        $this->query_stats[$db_name]['time'] = ($this->query_stats[$db_name]['time'] ?? 0.0) + $duration;
-    }
-
-    /**
-     * Returns the total time elapsed in seconds for all queries executed for a given database.
-     *
-     * @param int $decimals (Number of decimal points to return)
-     * @param string $db_name (Leaving this parameter blank will return the time elapsed for all database connections)
+     * @param int $decimals Number of decimal points to return
+     * @param string $db_name Leaving this parameter blank will return the time elapsed for all database connections
      * @return float
      */
     public function getQueryTime(int $decimals = 3, string $db_name = ''): float
     {
 
-        if ($db_name == '') {
+        if ($db_name === '') {
             return round(array_sum(array_column($this->query_stats, 'time')), $decimals);
         }
 
@@ -630,15 +770,16 @@ class Db
     }
 
     /**
-     * Returns the total number of queries executed for a given database.
+     * Returns the total number of queries executed for a given database,
+     * including queries executed by query builders created with table().
      *
-     * @param string $db_name (Leaving this parameter blank will return the total queries for all database connections)
+     * @param string $db_name Leaving this parameter blank will return the total queries for all database connections
      * @return int
      */
     public function getTotalQueries(string $db_name = ''): int
     {
 
-        if ($db_name == '') {
+        if ($db_name === '') {
             return (int)array_sum(array_column($this->query_stats, 'count'));
         }
 

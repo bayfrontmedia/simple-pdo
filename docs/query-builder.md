@@ -10,14 +10,39 @@ such as for an API to create a query based on the URL query string.
 
 ## Usage
 
-The query builder requires a `PDO` instance to be passed to the constructor.
+The easiest way to create a query builder is with the `table` method of a [Db](README.md#table) instance.
+It uses the current connection, and records the duration of each query it executes:
+
+```php
+$query = $db->table('items'); // $db as a Db instance
+```
+
+A query builder can also be created with a `PDO` instance.
 For more information on creating a `PDO` instance, [see PDO](pdo.md).
+An optional callback receives the duration in seconds of each executed query:
 
 ```php
 use Bayfront\SimplePdo\Query;
 
 $query = new Query($pdo); // $pdo as a PDO instance
+
+$query = new Query($pdo, function (float $duration): void {
+    // Log the duration
+});
 ```
+
+A failed query throws a `Bayfront\SimplePdo\Exceptions\QueryException`.
+The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed.
+
+## Enums
+
+Operators, conditions and aggregate functions are defined by the following enums.
+Wherever they are used, their string value (such as `eq` or `OR`) can also be used,
+which is useful when building a query from a URL query string.
+
+- `Bayfront\SimplePdo\Operator`: Used by [where](#where) and [orWhere](#orwhere)
+- `Bayfront\SimplePdo\Condition`: Used by [startGroup](#startgroup) (`Condition::AND` and `Condition::OR`)
+- `Bayfront\SimplePdo\Aggregate`: Used by [aggregate](#aggregate)
 
 ## Public methods
 
@@ -47,9 +72,12 @@ $query = new Query($pdo); // $pdo as a PDO instance
 - [cursor](#cursor)
 - [row](#row)
 - [single](#single)
-- [getLastQuery](#getlastquery)
-- [getLastParameters](#getlastparameters)
 - [aggregate](#aggregate)
+
+**Query information**
+
+- [toSql](#tosql)
+- [getParameters](#getparameters)
 
 <hr />
 
@@ -62,7 +90,7 @@ To reuse a partially built query, use `clone` instead.
 
 **Parameters:**
 
-- (None)
+- None
 
 **Returns:**
 
@@ -74,11 +102,14 @@ To reuse a partially built query, use `clone` instead.
 
 **Description:**
 
-Static method which marks a string as a raw SQL expression, such as a MySQL function (e.g. `NOW()`).
+Mark a string as a raw SQL expression, such as a MySQL function (e.g. `NOW()`).
 
-It is injected into the query as-is, so it must **never** contain user input. Bound values are not supported.
+It will be injected into the query as-is, so it must **never** contain user input.
+Bound values are not supported.
 
-It can be used with [select](#select), [where](#where) (as the column or value), [groupBy](#groupby) and [orderBy](#orderby).
+Can be used in [select](#select), [where](#where) (as the column or value), [groupBy](#groupby) and [orderBy](#orderby).
+
+This is a static method.
 
 **Parameters:**
 
@@ -91,8 +122,11 @@ It can be used with [select](#select), [where](#where) (as the column or value),
 **Example:**
 
 ```php
+use Bayfront\SimplePdo\Operator;
+use Bayfront\SimplePdo\Query;
+
 $query->table('items')
-    ->where('created_at', Query::OPERATOR_GREATER_THAN, Query::raw('DATE_SUB(NOW(), INTERVAL 1 DAY)'))
+    ->where('created_at', Operator::GREATER_THAN, Query::raw('DATE_SUB(NOW(), INTERVAL 1 DAY)'))
     ->get();
 ```
 
@@ -109,6 +143,9 @@ An alias can be used with the format of `table alias` or `table AS alias`.
 All table and column names used by the query builder must be valid identifiers
 (letters, numbers, `_` and `$`, not starting with a number, with `.` separating the table from the column).
 They are quoted automatically, and a `QueryException` is thrown for anything else.
+
+Columns without a table name are prefixed with the table (or its alias) defined here.
+When using joins, columns of the joined tables must include the table name, such as `vendors.name`.
 
 **Parameters:**
 
@@ -132,7 +169,7 @@ Add a `DISTINCT` clause to the query.
 
 **Parameters:**
 
-- (none)
+- None
 
 **Returns:**
 
@@ -146,6 +183,12 @@ Add a `DISTINCT` clause to the query.
 
 Add `INNER JOIN` clause to the query.
 
+Additional conditions are bound as parameters:
+
+- A `null` value checks for `IS NULL`
+- An array value checks for `IN`
+- Any other value checks for equality
+
 **Parameters:**
 
 - `$table` (string)
@@ -156,6 +199,10 @@ Add `INNER JOIN` clause to the query.
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -165,20 +212,11 @@ Add `INNER JOIN` clause to the query.
 
 Add `LEFT JOIN` clause to the query.
 
-**Example:**
-
 Additional conditions are bound as parameters:
 
 - A `null` value checks for `IS NULL`
 - An array value checks for `IN`
 - Any other value checks for equality
-
-```php
-$query->leftJoin('vendors', 'items.vendor_id', 'vendors.id', [
-    'vendors.deleted_at' => null,
-    'vendors.tenant_id' => 5
-]);
-```
 
 **Parameters:**
 
@@ -190,6 +228,19 @@ $query->leftJoin('vendors', 'items.vendor_id', 'vendors.id', [
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
+**Example:**
+
+```php
+$query->leftJoin('vendors', 'items.vendor_id', 'vendors.id', [
+    'vendors.deleted_at' => null,
+    'vendors.tenant_id' => 5
+]);
+```
 
 <hr />
 
@@ -199,6 +250,12 @@ $query->leftJoin('vendors', 'items.vendor_id', 'vendors.id', [
 
 Add `RIGHT JOIN` clause to the query.
 
+Additional conditions are bound as parameters:
+
+- A `null` value checks for `IS NULL`
+- An array value checks for `IN`
+- Any other value checks for equality
+
 **Parameters:**
 
 - `$table` (string)
@@ -209,6 +266,10 @@ Add `RIGHT JOIN` clause to the query.
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -222,6 +283,10 @@ If the column type is `JSON`, keys from within the JSON string can be selected w
 The field will be returned as a multidimensional array.
 JSON fields which do not exist are returned with a value of `null`.
 
+Aliases can be used with the format of `column alias` or `column AS alias`.
+Aliases can then be used with [groupBy](#groupby) and [orderBy](#orderby), but not [where](#where), as MySQL does not allow it.
+
+`*` or `table.*` can be used to select all columns.
 If no columns are selected, all columns will be returned.
 
 **Parameters:**
@@ -247,7 +312,7 @@ Adds a `WHERE/AND WHERE` clause to the query.
 If the column type is `JSON`, keys from within the JSON string can be searched with the format of `COLUMN->KEY`.
 JSON fields which do not exist are treated as `null`.
 
-Available operators are:
+The operator can be an `Operator` enum, or its string value:
 
 - `eq` (equals)
 - `!eq` (does not equal)
@@ -272,9 +337,9 @@ Available operators are:
 - `null` (is null)
 - `!null` (is not null)
 
-The `OPERATOR_*` constants can be used for this purpose.
-
-The `in` and `!in` operators accept an array, or multiple comma-separated values.
+The `in` and `!in` operators accept an array, a single value, or a string of comma-separated values.
+Comma-separated values are trimmed, and empty values are removed.
+A `QueryException` is thrown if there are no values.
 
 The `null` and `!null` operators accept one of two values: `true` and `false` (or a boolean).
 The `VALUE_*` constants can be used for this purpose.
@@ -282,6 +347,12 @@ The `VALUE_*` constants can be used for this purpose.
 The `eq` and `!eq` operators with a `null` value will check for `IS NULL` and `IS NOT NULL`.
 
 Wildcard characters (`%` and `_`) within a value used with the starts with, ends with and has operators are matched literally.
+
+The starts with, ends with and has operators compare binary values, so they are case-sensitive.
+The case-insensitive versions (`isw`, `iew` and `ihas`) use the collation of the column,
+so they are only case-insensitive when the column uses a case-insensitive collation (such as `utf8mb4_0900_ai_ci`, the MySQL default).
+
+> **NOTE:** These operators cannot use an index for case-sensitive matching unless the column already uses a binary collation (such as `utf8mb4_bin`).
 
 The column and value can be a raw expression, such as a MySQL function, by using [raw](#raw).
 
@@ -291,7 +362,7 @@ The column and value can be a raw expression, such as a MySQL function, by using
 **Parameters:**
 
 - `$column` (string|Raw)
-- `$operator` (string)
+- `$operator` (Operator|string)
 - `$value` (mixed)
 
 **Returns:**
@@ -314,8 +385,8 @@ See [where](#where).
 
 **Parameters:**
 
-- `$column` (string)
-- `$operator` (string)
+- `$column` (string|Raw)
+- `$operator` (Operator|string)
 - `$value` (mixed)
 
 **Returns:**
@@ -334,13 +405,15 @@ See [where](#where).
 
 Start new clause with opening parentheses.
 
-The `$condition` must be one of `AND` or `OR`.
-When the group is the first item of another group, the `$condition` is not used.
-The `CONDITION_AND` and `CONDITION_OR` constants can be used for this purpose.
+The `$condition` must be a `Condition` enum, or one of `AND` or `OR`.
+When the group is the first item of the `WHERE` clause or of another group, the `$condition` is not used.
+
+Every group must contain at least one condition, and must be ended with [endGroup](#endgroup).
+Otherwise, a `QueryException` is thrown.
 
 **Parameters:**
 
-- `$condition` (string)
+- `$condition` (Condition|string): `AND`/`OR`
 
 **Returns:**
 
@@ -360,11 +433,15 @@ End clause with closing parentheses.
 
 **Parameters:**
 
-- (none)
+- None
 
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`: If there is no group to end, or the group has no conditions
 
 <hr />
 
@@ -373,6 +450,8 @@ End clause with closing parentheses.
 **Description:**
 
 Adds a `GROUP BY` clause.
+
+Aliases defined in [select](#select) can be used.
 
 **Parameters:**
 
@@ -400,6 +479,8 @@ Values in the `$columns` array prefixed with a `-` will be ordered descending.
 If the column type is `JSON`, keys from within the JSON string can be ordered with the format of `COLUMN->KEY`.
 JSON fields which do not exist are treated as `null`.
 
+Aliases defined in [select](#select) can be used.
+
 [Raw](#raw) expressions will be ordered ascending.
 
 **Parameters:**
@@ -422,9 +503,11 @@ JSON fields which do not exist are treated as `null`.
 
 Adds an `ORDER BY RAND()` clause.
 
+> **NOTE:** MySQL must read and sort every matching row to do this, so it should be avoided with large tables.
+
 **Parameters:**
 
-- (None)
+- None
 
 **Returns:**
 
@@ -440,11 +523,15 @@ Adds a `LIMIT` clause.
 
 **Parameters:**
 
-- `$limit` (int)
+- `$limit` (int): Must not be negative
 
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -454,13 +541,19 @@ Adds a `LIMIT` clause.
 
 Adds an `OFFSET` clause.
 
+A [limit](#limit) must also be defined, or a `QueryException` is thrown when the query is built.
+
 **Parameters:**
 
-- `$offset` (int)
+- `$offset` (int): Must not be negative
 
 **Returns:**
 
 - (self)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -472,11 +565,15 @@ Get the result set from a table.
 
 **Parameters:**
 
-- (None)
+- None
 
 **Returns:**
 
 - (array)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -487,15 +584,19 @@ Get the result set from a table.
 Get the result set from a table, one row at a time as a `Generator`.
 
 > **NOTE:** To avoid buffering the entire result set in memory, the `PDO` connection
-> must be created with `PDO::MYSQL_ATTR_USE_BUFFERED_QUERY` set to `false`.
+> must be created with `Pdo\Mysql::ATTR_USE_BUFFERED_QUERY` set to `false`.
 
 **Parameters:**
 
-- (None)
+- None
 
 **Returns:**
 
 - (Generator)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -503,15 +604,19 @@ Get the result set from a table, one row at a time as a `Generator`.
 
 **Description:**
 
-Get a single row from a table, or `false` on failure.
+Get a single row from a table, or `false` if not existing.
 
 **Parameters:**
 
-- (None)
+- None
 
 **Returns:**
 
-- (mixed)
+- (array|false)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -524,45 +629,15 @@ If more than one field was defined by [select](#select), the first field will be
 
 **Parameters:**
 
-- (None)
+- None
 
 **Returns:**
 
 - (mixed)
 
-<hr />
+**Throws:**
 
-### getLastQuery
-
-**Description:**
-
-Returns last query, optionally with its parameters inserted.
-
-Including parameters is for debugging purposes only, and the result should never be executed.
-
-**Parameters:**
-
-- `$include_parameters = false` (bool): Insert parameters into the query
-
-**Returns:**
-
-- (string)
-
-<hr />
-
-### getLastParameters
-
-**Description:**
-
-Returns last query parameters.
-
-**Parameters:**
-
-- None
-
-**Returns:**
-
-- (array)
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 <hr />
 
@@ -583,23 +658,65 @@ Available aggregate functions are:
 - `SUM`
 - `SUM_DISTINCT`
 
-The `AGGREGATE_*` constants can be used for this purpose.
+The aggregate can be an `Aggregate` enum, or its string value.
 
-The query's `ORDER BY`, `LIMIT` and `OFFSET` clauses are not used.
+The query's `ORDER BY`, `LIMIT` and `OFFSET` clauses are not used,
+and a `QueryException` is thrown if the query has a `GROUP BY` clause.
+
+The value is returned as provided by the database, so no precision is lost.
+MySQL returns `COUNT` as an integer, and `SUM` and `AVG` of exact values (such as `DECIMAL` or `INT` columns) as a string.
+`null` is returned when there are no values, such as the `SUM` of no rows.
 
 **Parameters:**
 
-- `$aggregate` (string): Any valid aggregate function
-- `$column = '*'` (string)
-- `$decimals = 2` (int)
+- `$aggregate` (Aggregate|string): `Aggregate` enum, or its string value
+- `$column = '*'` (string): `*` can only be used with `COUNT`
 
 **Returns:**
 
-- (float)
+- (int|float|string|null): `null` when there are no values
 
 **Throws:**
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
+
+<hr />
+
+### toSql
+
+**Description:**
+
+Returns the query as currently built, optionally with its parameters inserted.
+
+Including parameters is for debugging purposes only, and the result should never be executed.
+
+**Parameters:**
+
+- `$include_parameters = false` (bool): Insert parameters into the query
+
+**Returns:**
+
+- (string)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
+<hr />
+
+### getParameters
+
+**Description:**
+
+Returns all query parameters, in the order they appear in the query.
+
+**Parameters:**
+
+- None
+
+**Returns:**
+
+- (array)
 
 ## Examples
 
@@ -616,11 +733,11 @@ $results = $query->table('items')
 Select all records from `items` table where `price` is greater than `20.00`:
 
 ```php
-use Bayfront\SimplePdo\Query;
+use Bayfront\SimplePdo\Operator;
 
 $results = $query->table('items')
     ->select('*')
-    ->where('price', Query::OPERATOR_GREATER_THAN, '20.00')
+    ->where('price', Operator::GREATER_THAN, '20.00')
     ->get();
 ```
 
@@ -629,7 +746,7 @@ $results = $query->table('items')
 Select `name`, `color`, `quantity`, `supplier->location` and `supplier->email` as `supplier_email` records from `items` table where `price` is greater than `20.00` and `supplier->name` starts with `a`:
 
 ```php
-use Bayfront\SimplePdo\Query;
+use Bayfront\SimplePdo\Operator;
 
 $results = $query->table('items')
     ->select([
@@ -639,8 +756,8 @@ $results = $query->table('items')
         'supplier->location',
         'supplier->email AS supplier_email'
     ])
-    ->where('price', Query::OPERATOR_GREATER_THAN, '20.00')
-    ->where('supplier->name', Query::OPERATOR_STARTS_WITH, 'a')
+    ->where('price', Operator::GREATER_THAN, '20.00')
+    ->where('supplier->name', Operator::STARTS_WITH, 'a')
     ->get();
 ```
 
@@ -652,7 +769,8 @@ Select up to 10 results for `name`, `color`, `quantity` from `items` table where
 Also, get the total number of rows found for the query.
 
 ```php
-use Bayfront\SimplePdo\Query;
+use Bayfront\SimplePdo\Aggregate;
+use Bayfront\SimplePdo\Operator;
 
 $results = $query->table('items')
     ->select([
@@ -660,15 +778,15 @@ $results = $query->table('items')
         'color',
         'quantity'
     ])
-    ->where('description', Query::OPERATOR_HAS, 'fluffy')
-    ->where('price', Query::OPERATOR_LESS_THAN, '50.00')
+    ->where('description', Operator::HAS, 'fluffy')
+    ->where('price', Operator::LESS_THAN, '50.00')
     ->orderBy([
         '-name'
     ])
     ->limit(10)
     ->get();
 
-$total_count = $query->aggregate($query::AGGREGATE_COUNT);
+$total_count = $query->aggregate(Aggregate::COUNT);
 ```
 
 <hr />
@@ -677,26 +795,29 @@ Select the name from `items` where `price` is greater than `20.00`
 or where `price` is less than `5.00` and quantity is less than `10` (using clause groups):
 
 ```php
-use Bayfront\SimplePdo\Query;
+use Bayfront\SimplePdo\Condition;
+use Bayfront\SimplePdo\Operator;
 
 $results = $query->table('items')
     ->select([
         'name'
     ])
-    ->where('price', Query::OPERATOR_GREATER_THAN, '20.00')
-    ->startGroup(Query::CONDITION_OR)
-    ->where('price', Query::OPERATOR_LESS_THAN, '5.00')
-    ->where('quantity', Query::OPERATOR_LESS_THAN, 10)
+    ->where('price', Operator::GREATER_THAN, '20.00')
+    ->startGroup(Condition::OR)
+    ->where('price', Operator::LESS_THAN, '5.00')
+    ->where('quantity', Operator::LESS_THAN, 10)
     ->endGroup()
     ->get();
 ```
 
 <hr />
 
-Example using `LEFT JOIN`:
+Example using `LEFT JOIN`.
+Columns of joined tables must include the table name:
 
 ```php
-use Bayfront\SimplePdo\Query;
+use Bayfront\SimplePdo\Aggregate;
+use Bayfront\SimplePdo\Operator;
 
 $results = $query->table('items')
     ->leftJoin('vendors', 'items.vendor_id', 'vendors.id')
@@ -706,8 +827,8 @@ $results = $query->table('items')
         'items.color',
         'items.quantity'
     ])
-    ->where('items.description', Query::OPERATOR_HAS, 'fluffy')
-    ->where('items.price', Query::OPERATOR_LESS_THAN, '50.00')
+    ->where('items.description', Operator::HAS, 'fluffy')
+    ->where('items.price', Operator::LESS_THAN, '50.00')
     ->orderBy([
         'vendors.name',
         '-items.name'
@@ -715,5 +836,5 @@ $results = $query->table('items')
     ->limit(10)
     ->get();
 
-$total_count = $query->aggregate($query::AGGREGATE_COUNT);
+$total_count = $query->aggregate(Aggregate::COUNT);
 ```

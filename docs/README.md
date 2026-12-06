@@ -1,15 +1,23 @@
 # Documentation
 
-**NOTE:** All exceptions thrown by Simple PDO extend `Bayfront\SimplePdo\Exceptions\SimplePDOException`,
+**NOTE:** All exceptions thrown by Simple PDO extend `Bayfront\SimplePdo\Exceptions\SimplePdoException`,
 so you can choose to catch exceptions as narrowly or broadly as you like.
+
+Simple PDO is written for MySQL `8.0.19` or newer.
 
 Whether using the Simple PDO `Db` class, or the query builder's `Query` class,
 a `PDO` instance is required.
 
 For more information on creating a `PDO` instance, see [PDO](pdo.md).
 
-Simple PDO sets the `PDO::ATTR_ERRMODE` attribute of every `PDO` instance it uses to `PDO::ERRMODE_EXCEPTION`,
-so a failed query throws a `PDOException`.
+Simple PDO sets the `PDO::ATTR_ERRMODE` attribute of every `PDO` instance it uses to `PDO::ERRMODE_EXCEPTION`.
+A failed query throws a `Bayfront\SimplePdo\Exceptions\QueryException` with a generic message which includes the SQLSTATE error code.
+The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed,
+as it may contain parts of the query or its values.
+
+Parameters are bound with the most applicable type: integers and booleans as integers, `null` as `NULL`,
+and floats, strings and `Stringable` objects as strings. Any other value throws a `QueryException`.
+Named parameters can be given with or without a leading `:`.
 
 Table and column names (such as those used with `insert`, `update`, `delete`, `count`, `exists` and `sum`)
 must be valid identifiers (letters, numbers, `_` and `$`, not starting with a number, with `.` separating the database or table from the column).
@@ -18,6 +26,7 @@ They are quoted automatically, and a `Bayfront\SimplePdo\Exceptions\QueryExcepti
 ## Query builder
 
 Simple PDO includes a helpful query builder which you may choose to utilize.
+Use [table](#table) to create one for the current connection.
 For more information, see [query builder](query-builder.md).
 
 ## Simple PDO
@@ -43,15 +52,21 @@ Once an instance is created, you can begin using Simple PDO.
 - [select](#select)
 - [row](#row)
 - [single](#single)
+- [table](#table)
 - [insert](#insert)
 - [update](#update)
 - [delete](#delete)
 - [count](#count)
 - [exists](#exists)
 - [sum](#sum)
+
+**Transactions**
+
+- [transaction](#transaction)
 - [beginTransaction](#begintransaction)
 - [commitTransaction](#committransaction)
 - [rollbackTransaction](#rollbacktransaction)
+- [inTransaction](#intransaction)
 
 **Query information**
 
@@ -59,7 +74,6 @@ Once an instance is created, you can begin using Simple PDO.
 - [getLastParameters](#getlastparameters)
 - [rowCount](#rowcount)
 - [lastInsertId](#lastinsertid)
-- [setQueryTime](#setquerytime)
 - [getQueryTime](#getquerytime)
 - [getTotalQueries](#gettotalqueries)
 
@@ -268,6 +282,10 @@ Execute a query.
 
 - (bool)
 
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
 **Example:**
 
 ```php
@@ -292,11 +310,15 @@ Returns the result set from a table.
 
 - `$query` (string)
 - `$params = []` (array)
-- `$return_array = true` (bool): When `false`, the result set will be returned as an object
+- `$return_array = true` (bool): When `false`, each row will be returned as an object
 
 **Returns:**
 
-- (mixed)
+- (array)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 **Example:**
 
@@ -312,18 +334,22 @@ $results = $db->select("SELECT * FROM items WHERE price > :min_price", [
 
 **Description:**
 
-Returns a single row from a table, or `false` on failure.
+Returns a single row from a table, or `false` if not existing.
 
 **Parameters:**
 
 - `$query` (string)
 - `$params = []` (array)
-- `$return_array = true` (bool): When `false`, the result set will be returned as an object
+- `$return_array = true` (bool): When `false`, the row will be returned as an object
 
 **Returns:**
 
 - (mixed)
--
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
 **Example:**
 
 ```php
@@ -349,6 +375,10 @@ Returns a single column from a single row of a table, or `false` if not existing
 
 - (mixed)
 
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
 **Example:**
 
 ```php
@@ -359,21 +389,61 @@ $result = $db->single("SELECT description FROM items WHERE id = :id", [
 
 <hr />
 
+### table
+
+**Description:**
+
+Returns a [query builder](query-builder.md) for a table, using the current connection.
+
+The duration of each query it executes is recorded, and available using [getQueryTime](#getquerytime) and [getTotalQueries](#gettotalqueries).
+
+**Parameters:**
+
+- `$table` (string): An alias can be used with the format of `table alias` or `table AS alias`
+
+**Returns:**
+
+- (`Bayfront\SimplePdo\Query`)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
+**Example:**
+
+```php
+use Bayfront\SimplePdo\Operator;
+
+$results = $db->table('items')
+    ->where('price', Operator::GREATER_THAN, 20)
+    ->get();
+```
+
+<hr />
+
 ### insert
 
 **Description:**
 
 Inserts a new row.
 
+When `$overwrite` is `true`, the values of an existing row with the same primary or unique key are updated instead.
+
+Table and column names must be valid identifiers.
+
 **Parameters:**
 
 - `$table` (string)
-- `$values` (array)
-- `$overwrite = true` (bool): Overwrite preexisting values if they exist
+- `$values` (array): Column => value
+- `$overwrite = false` (bool): Overwrite preexisting values if they exist
 
 **Returns:**
 
 - (bool)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 **Example:**
 
@@ -393,17 +463,29 @@ $db->insert('items', [
 
 **Description:**
 
-Updates an existing row.
+Updates existing row(s).
+
+Returns `true` if any rows matched the conditions.
+When using the `MySql` adapter, this includes rows which already had the given values (see [PDO](pdo.md#using-an-adapter)).
+
+To prevent updating all rows by mistake, conditions are required.
+To update all rows of the table, use `Db::ALL_ROWS` in place of the conditions.
+
+Table and column names must be valid identifiers.
 
 **Parameters:**
 
 - `$table` (string)
-- `$values` (array)
-- `$conditions` (array): Where key = value
+- `$values` (array): Column => value
+- `$conditions` (array|string): Where key = value, or `Db::ALL_ROWS` to update all rows
 
 **Returns:**
 
 - (bool)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 **Example:**
 
@@ -423,16 +505,25 @@ $db->update('items', [
 
 Deletes row(s).
 
-**NOTE:** Leaving the `$conditions` array empty will delete all rows of the table, so use with caution!
+Returns `true` if any rows were deleted.
+
+To prevent deleting all rows by mistake, conditions are required.
+To delete all rows of the table, use `Db::ALL_ROWS` in place of the conditions.
+
+Table and column names must be valid identifiers.
 
 **Parameters:**
 
 - `$table` (string)
-- `$conditions` (array): Where key = value
+- `$conditions` (array|string): Where key = value, or `Db::ALL_ROWS` to delete all rows
 
 **Returns:**
 
 - (bool)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 **Example:**
 
@@ -440,6 +531,8 @@ Deletes row(s).
 $db->delete('items', [
     'id' => 2
 ]);
+
+$db->delete('items', Db::ALL_ROWS);
 ```
 
 <hr />
@@ -458,6 +551,10 @@ Returns number of rows in a table that matches given conditions.
 **Returns:**
 
 - (int)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 **Example:**
 
@@ -484,6 +581,10 @@ Checks if rows exist in a table that matches given conditions.
 
 - (bool)
 
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
+
 **Example:**
 
 ```php
@@ -500,15 +601,21 @@ $exists = $db->exists('items', [
 
 Returns sum of column in a table that matches given conditions.
 
+Returns a float if the sum has a fractional part, and `0` if there are no matching rows.
+
 **Parameters:**
 
 - `$table` (string)
 - `$column` (string)
-- `$conditions = []` (array)
+- `$conditions = []` (array): Where key = value
 
 **Returns:**
 
-- (int)
+- (int|float)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\QueryException`
 
 **Example:**
 
@@ -520,13 +627,55 @@ $sum = $db->sum('items', 'quantity', [
 
 <hr />
 
+### transaction
+
+**Description:**
+
+Execute a callback within a transaction.
+
+The transaction is committed when the callback returns, or rolled back if it throws (and the exception is rethrown).
+The transaction uses the current connection, which is restored once the callback finishes.
+
+**Parameters:**
+
+- `$callback` (callable): Receives the `Db` instance
+
+**Returns:**
+
+- (mixed): The value returned by the callback
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\TransactionException`
+- Anything thrown by the callback, after the transaction is rolled back
+
+**Example:**
+
+```php
+$order_id = $db->transaction(function (Db $db): string {
+
+    $db->insert('orders', ['customer_id' => 5]);
+    $order_id = $db->lastInsertId();
+
+    $db->update('items', ['order_id' => $order_id], ['cart_id' => 12]);
+
+    return $order_id;
+
+});
+```
+
+<hr />
+
 ### beginTransaction
 
 **Description:**
 
-Begins a transaction.
+Begins a transaction on the current connection.
 
-Once a transaction has begun, all database modifications across multiple queries will be rolled back if any fail, or if cancelled by calling `rollbackTransaction()`.
+Once a transaction has begun, all database modifications across multiple queries will be rolled back if cancelled by calling `rollbackTransaction()`.
+
+The transaction is committed or rolled back on the same connection, even if a different connection is used in the meantime.
+Using [transaction](#transaction) is recommended, as it commits or rolls back automatically.
 
 **Parameters:**
 
@@ -535,6 +684,10 @@ Once a transaction has begun, all database modifications across multiple queries
 **Returns:**
 
 - (bool)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\TransactionException`
 
 **Example:**
 
@@ -562,6 +715,10 @@ Commits a transaction.
 
 - (bool)
 
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\TransactionException`
+
 <hr />
 
 ### rollbackTransaction
@@ -569,6 +726,26 @@ Commits a transaction.
 **Description:**
 
 Cancels a transaction which has begun, and rolls back any modifications since the transaction began.
+
+**Parameters:**
+
+- None
+
+**Returns:**
+
+- (bool)
+
+**Throws:**
+
+- `Bayfront\SimplePdo\Exceptions\TransactionException`
+
+<hr />
+
+### inTransaction
+
+**Description:**
+
+Checks if a transaction is active.
 
 **Parameters:**
 
@@ -621,7 +798,7 @@ Returns last query parameters.
 **Example:**
 
 ```php
-print_r($db->getLastParameters();
+print_r($db->getLastParameters());
 ```
 
 <hr />
@@ -670,37 +847,12 @@ echo $db->lastInsertId();
 
 <hr />
 
-### setQueryTime
-
-**Description:**
-
-Add a query time to be tracked using `getQueryTime` and `getTotalQueries`.
-This is helpful to track queries using the [query builder](query-builder.md).
-
-**Parameters:**
-
-- `$db_name` (string)
-- `$duration = 0` (float): Seconds as float
-
-**Returns:**
-
-- (void)
-
-**Example:**
-
-```php
-$start_time = microtime(true);
-
-// Perform a query outside the Db class
-
-$db->setQueryTime('backup', microtime(true) - $start_time);
-```
-
 ### getQueryTime
 
 **Description:**
 
-Returns the total time elapsed in seconds for all queries executed for a given database.
+Returns the total time elapsed in seconds for all queries executed for a given database,
+including queries executed by query builders created with [table](#table).
 
 **Parameters:**
 
@@ -723,7 +875,8 @@ echo $db->getQueryTime();
 
 **Description:**
 
-Returns the total number of queries executed for a given database.
+Returns the total number of queries executed for a given database,
+including queries executed by query builders created with [table](#table).
 
 **Parameters:**
 

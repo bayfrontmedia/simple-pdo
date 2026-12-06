@@ -11,8 +11,16 @@ use Bayfront\SimplePdo\Exceptions\QueryException;
 use Bayfront\SimplePdo\Identifier;
 use PHPUnit\Framework\TestCase;
 
-class FactoryTest extends TestCase
+final class FactoryTest extends TestCase
 {
+
+    private const array MYSQL_CONFIG = [
+        'host' => 'localhost',
+        'port' => 3306,
+        'database' => 'db',
+        'user' => 'u',
+        'password' => 'p'
+    ];
 
     public function testEmptyConfigurationThrows(): void
     {
@@ -23,7 +31,7 @@ class FactoryTest extends TestCase
     public function testInvalidAdaptersThrow(): void
     {
 
-        foreach (['', 'Missing', '..\\..\\Foo', 'Db', 'Adapters\\MySql', null] as $adapter) {
+        foreach (['', 'Missing', '..\\..\\Foo', 'Db', 'Adapters\\MySql', '\\Bayfront\\SimplePdo\\Db', 'stdClass', null, 1] as $adapter) {
 
             try {
                 DbFactory::create(['one' => ['adapter' => $adapter]]);
@@ -35,28 +43,63 @@ class FactoryTest extends TestCase
         }
 
         $this->expectException(ConfigurationException::class);
-        DbFactory::create(['one' => []]);
+        DbFactory::create(['one' => 'MySql']);
+
+    }
+
+    public function testCustomAdapters(): void
+    {
+
+        $db = DbFactory::create([
+            'one' => ['adapter' => SqliteAdapter::class],
+            'two' => ['adapter' => '\\' . SqliteAdapter::class]
+        ]);
+
+        $this->assertSame(['one', 'two'], $db->getConnectionNames());
+        $this->assertSame('one', $db->getCurrentConnectionName());
+        $this->assertSame(1, $db->single('SELECT 1'));
 
     }
 
     public function testMySqlRequiresConfigKeys(): void
     {
-        $this->expectException(ConfigurationException::class);
-        MySql::connect(['host' => 'localhost']);
-    }
 
-    public function testMySqlRejectsDsnInjection(): void
-    {
+        foreach (array_keys(self::MYSQL_CONFIG) as $key) {
 
-        $config = ['host' => 'localhost', 'port' => 3306, 'database' => 'db', 'user' => 'u', 'password' => 'p'];
-
-        foreach (['host', 'port', 'database', 'charset'] as $key) {
+            $config = self::MYSQL_CONFIG;
+            unset($config[$key]);
 
             try {
-                MySql::connect(array_merge($config, [$key => 'x;unix_socket=/tmp/evil']));
+                MySql::connect($config);
                 $this->fail('Expected ConfigurationException');
-            } catch (ConfigurationException) {
-                $this->addToAssertionCount(1);
+            } catch (ConfigurationException $e) {
+                $this->assertSame('Invalid adapter configuration: missing ' . $key, $e->getMessage());
+            }
+
+        }
+
+    }
+
+    public function testMySqlRejectsInvalidValues(): void
+    {
+
+        $invalid = [
+            'host' => 'x;unix_socket=/tmp/evil',
+            'port' => 'x;unix_socket=/tmp/evil',
+            'database' => 'x;unix_socket=/tmp/evil',
+            'charset' => 'x;unix_socket=/tmp/evil',
+            'user' => ['u'],
+            'password' => null,
+            'options' => 'none'
+        ];
+
+        foreach ($invalid as $key => $value) {
+
+            try {
+                MySql::connect(array_merge(self::MYSQL_CONFIG, [$key => $value]));
+                $this->fail('Expected ConfigurationException for ' . $key);
+            } catch (ConfigurationException $e) {
+                $this->assertStringContainsString('invalid', $e->getMessage());
             }
 
         }
@@ -83,6 +126,13 @@ class FactoryTest extends TestCase
 
         }
 
+    }
+
+    public function testDescribe(): void
+    {
+        $this->assertSame('a.b->c', Identifier::describe('a.b->c'));
+        $this->assertSame('?script>?? ?x?', Identifier::describe("<script>\"` 'x'"));
+        $this->assertSame(str_repeat('a', 64) . '...', Identifier::describe(str_repeat('a', 100)));
     }
 
 }

@@ -1,8 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Bayfront\SimplePdo\Exceptions;
 
-class QueryException extends SimplePDOException
+class QueryException extends SimplePdoException
 {
 
 }

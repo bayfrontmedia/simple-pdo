@@ -19,54 +19,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added `Raw` class and `Query::raw()` method to explicitly opt in to raw SQL expressions (e.g. MySQL functions) in `select`, `where`, `groupBy` and `orderBy`
 - Added `Identifier` class to validate and quote table and column names
-- Added `reset` and `cursor` methods to `Query` class
-- Added support for table aliases and `AS` aliases (validated and quoted) to the `Query` class
-- Added support for arrays with the `in` and `!in` operators, and booleans with the `null` and `!null` operators
+- Added `Operator`, `Condition` and `Aggregate` enums, which can be used in place of their string values
+- Added `Db::table()` method, which returns a `Query` for the current connection whose query durations are recorded by `getQueryTime` and `getTotalQueries`
+- Added optional `$on_execute` callback to the `Query` constructor, which receives the duration of each executed query
+- Added `Db::ALL_ROWS` constant, which is required to update or delete all rows of a table
+- Added `Db::transaction()` method to execute a callback within a transaction, which is committed or rolled back automatically
+- Added `Db::inTransaction()` method
+- Added `TransactionException`
+- Added `reset`, `cursor`, `toSql` and `getParameters` methods to `Query` class
+- Added support for table aliases and `AS` aliases (validated and quoted) to the `Query` class. Aliases defined in `select` can be used in `groupBy` and `orderBy`
+- Added support for arrays and single values with the `in` and `!in` operators, and booleans with the `null` and `!null` operators
 - Added optional `charset` configuration to `MySql` adapter (default: `utf8mb4`)
+- Added support for custom adapters to `DbFactory`, using their fully qualified class name
 - Added optional `$conditions` parameter to the `innerJoin`, `leftJoin` and `rightJoin` methods of the `Query` class, whose values are bound as parameters
 - Added support for starting a group as the first item of another group with `Query::startGroup()`
-- Added PHPUnit tests
+- Added PHPUnit tests (including MySQL integration tests), PHPStan (level 9) and a GitHub Actions workflow
 
 ### Changed
 
+- **Breaking:** Simple PDO is now written for MySQL `8.0.19` or newer, and requires the `pdo_mysql` extension
 - **Breaking:** Minimum PHP version is now `8.4`
+- **Breaking:** Renamed `SimplePDOException` to `SimplePdoException`
 - **Breaking:** Removed the `bayfrontmedia/php-array-helpers` dependency
 - **Breaking:** Table and column names used by `Db` and `Query` must be valid identifiers, are backtick-quoted, and throw `QueryException` otherwise. Functions and expressions in column positions must now use `Query::raw()`
 - **Breaking:** Values passed to `Query::where()` are always bound as parameters. Strings which look like MySQL functions are no longer injected into the query; use `Query::raw()` instead
+- **Breaking:** Failed queries now throw `QueryException` with a generic message (including the SQLSTATE code) instead of `PDOException`, which is available using `getPrevious()`
+- **Breaking:** Failed transaction methods now throw `TransactionException` instead of `PDOException`. `Db::beginTransaction()` throws if a transaction has already begun
+- **Breaking:** A transaction is now committed or rolled back on the connection it began on, even if a different connection is used in the meantime
 - **Breaking:** `Db` connections are now stored per instance, instead of being shared (and disconnected) between all instances
 - **Breaking:** `Db` and `Query` now set `PDO::ATTR_ERRMODE` to `PDO::ERRMODE_EXCEPTION` on every `PDO` instance they use
-- `Db::getLastQuery()` and `Query::getLastQuery()` accept `bool $include_parameters = false` to return the last query with properly quoted parameters inserted, for debugging only
-- **Breaking:** `Db::update()` with no conditions now updates all rows, instead of generating an invalid query
-- **Breaking:** The starts with, ends with and has operators of `Query` now match `%` and `_` in values literally
+- **Breaking:** `Db::insert()` now defaults to `$overwrite = false`, and uses the row alias syntax (`AS new_row ON DUPLICATE KEY UPDATE`) instead of the deprecated `VALUES()` function
+- **Breaking:** `Db::update()` and `Db::delete()` now throw `QueryException` when no conditions are specified, unless `Db::ALL_ROWS` is used
+- **Breaking:** `Db::update()` now returns `true` when any rows matched, including rows which already had the given values (when using the `MySql` adapter)
+- **Breaking:** `Db::sum()` now returns `int|float` instead of truncating to an `int`
+- **Breaking:** `Db::select()` now returns an `array`
+- **Breaking:** Booleans are now bound as integers by `Db`, consistent with `Query`
+- **Breaking:** `Query` operators, conditions and aggregates are now enums. The `OPERATOR_*`, `CONDITION_*` and `AGGREGATE_*` constants were removed; their string values can still be used
+- **Breaking:** `Query::getLastQuery()` and `Query::getLastParameters()` were renamed to `toSql()` and `getParameters()`, as they return the query as currently built
+- **Breaking:** The protected `Query::getQuery()` method was removed; use `toSql()` instead
+- **Breaking:** `Query::row()` now returns `array|false`
+- **Breaking:** The starts with, ends with and has operators of `Query` now match `%` and `_` in values literally, using `ESCAPE '!'` so they are not affected by the `NO_BACKSLASH_ESCAPES` SQL mode
+- **Breaking:** The case-sensitive operators of `Query` now use `CAST(column AS BINARY)` instead of the `BINARY` operator, which is deprecated as of MySQL 8.0.27
 - **Breaking:** `Query::where()` with `eq`/`!eq` and a `null` value now uses `IS NULL`/`IS NOT NULL`
+- **Breaking:** Comma-separated values used with the `in` and `!in` operators are now trimmed, with empty values removed. A `QueryException` is thrown if there are no values
+- **Breaking:** `*` can now only be used in `Query::select()`
+- **Breaking:** `Query::startGroup()` and `Query::endGroup()` now throw `QueryException` for an invalid condition, a group with no conditions, a group which was not ended, or ending a group which was not started
+- **Breaking:** `Query::limit()` and `Query::offset()` now throw `QueryException` for negative values, and an offset now requires a limit
+- **Breaking:** JSON keys used by `Query` are now quoted, so numeric keys (such as `column->0`) are treated as object keys
 - **Breaking:** `Query` joins are now added in the order they are defined
-- **Breaking:** `Query::aggregate()` no longer uses `ORDER BY`, and throws `QueryException` for an invalid aggregate
-- **Breaking:** `MySql` adapter now uses `utf8mb4`, disables emulated prepared statements, defaults to `PDO::FETCH_ASSOC`, and rejects `;` in DSN values
+- **Breaking:** `Query::aggregate()` no longer uses `ORDER BY`, returns the value as provided by the database (`int|float|string|null`) instead of a rounded float, and no longer has a `$decimals` parameter. It throws `QueryException` for an invalid aggregate, `*` with an aggregate other than `COUNT`, or a query with a `GROUP BY` clause
+- **Breaking:** `MySql` adapter now uses `utf8mb4`, disables emulated prepared statements and multiple statements per query, enables `Pdo\Mysql::ATTR_FOUND_ROWS`, defaults to `PDO::FETCH_ASSOC`, rejects `;` in DSN values, and validates the type of each configuration value
 - **Breaking:** `UnableToConnectException` now has a generic message; the original exception is available using `getPrevious()`
+- `Db::getLastQuery()` accepts `bool $include_parameters = false` to return the last query with properly quoted parameters inserted, for debugging only. Parameters are quoted using the connection the query was executed on
+- Named parameters can now be given with or without a leading `:`
+- Exception messages which include identifiers or values are now shortened, with characters which could be used for markup replaced
 - `Query::select()` with no columns now selects all columns
-- `Db` now uses a single method to execute queries, build conditions and record query durations (including failed queries)
+- `Db` and `Query` now use a single class to prepare, bind and execute queries, and record query durations (including failed queries)
+- `Db` now releases each statement once its result has been fetched
 - `Db` now tracks a count and total duration per connection, instead of storing every duration
 - `Db` and `Query` now use `hrtime`, typed properties and strict types
-- `Query` operators now use lookup tables, and the JSON result formatting is skipped when no JSON keys are selected
+- `Query` now builds the `WHERE` clause from a list of conditions, and the JSON result formatting is skipped when no JSON keys are selected
+- `MySql` adapter configuration errors now include the name of the invalid key
 - `DbFactory` now only accepts adapters which implement `AdapterInterface`
 - `Db::getQueryTime()` now returns a rounded float
 
 ### Removed
 
+- **Breaking:** Removed `Db::setQueryTime()`; use `Db::table()` to record the duration of query builder queries
 - **Breaking:** Removed deprecated `Query::getTotalRows()`; use `Query::aggregate()` instead
 
 ### Fixed
 
 - Fixed `Db::getQueryTime()` returning a formatted string
-- Fixed `Db::getLastQuery()` corrupting values containing `$1`, `\1`, or placeholders with a shared prefix
-- Fixed `rtrim` character-set bug when building conditions
-- Fixed table prefix preventing JSON keys from being parsed in `Query` conditions
-
-### Security
-
-- Fixed SQL injection via table/column names and function-looking values in `Db` and `Query`
-- Fixed possible DSN option injection in `MySql` adapter
-- Fixed possible loading of arbitrary classes by `DbFactory`
+- Fixed `Query` qualifying aliases with the table name in `groupBy` and `orderBy`
+- Fixed `Query` generating invalid SQL for empty or unended groups, negative limits and offsets, and an offset without a limit
+- Fixed `Db::getLastQuery()` quoting parameters using the current connection instead of the one the query was executed on
 
 ## [5.4.5] - 2026.07.17
 

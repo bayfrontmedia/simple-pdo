@@ -26,12 +26,22 @@ which may throw the following exceptions on failure:
 - `Bayfront\SimplePdo\Exceptions\ConfigurationException`- Invalid adapter configuration
 - `Bayfront\SimplePdo\Exceptions\UnableToConnectException`- Unable to connect to database
 
+By default, the `MySql` adapter:
+
+- Throws exceptions on errors (`PDO::ATTR_ERRMODE`)
+- Disables emulated prepared statements (`PDO::ATTR_EMULATE_PREPARES`)
+- Fetches results as associative arrays (`PDO::ATTR_DEFAULT_FETCH_MODE`)
+- Returns the number of matched rows from `UPDATE` queries, not only changed rows (`Pdo\Mysql::ATTR_FOUND_ROWS`)
+- Rejects queries containing more than one statement (`Pdo\Mysql::ATTR_MULTI_STATEMENTS`)
+
+Any of these can be changed using the `options` array, which overrides the defaults.
+
 The `UnableToConnectException` message is generic to avoid exposing connection details.
 The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed.
 
 ```php
 use Bayfront\SimplePdo\Adapters\MySql;
-use Bayfront\SimplePdo\Exceptions\SimplePDOException;
+use Bayfront\SimplePdo\Exceptions\SimplePdoException;
 
 $config = [
     'host' => 'DB_HOST',
@@ -40,14 +50,14 @@ $config = [
     'user' => 'DB_USER',
     'password' => 'DB_USER_PASSWORD',
     'charset' => 'utf8mb4', // Optional
-    'options' => [] // Optional key => value array of connection options
+    'options' => [] // Optional key => value array of PDO connection options
 ];
 
 try {
 
-    $pdo = MySQL::connect($config);
+    $pdo = MySql::connect($config);
 
-} catch (SimplePDOException $e) {
+} catch (SimplePdoException $e) {
     echo $e->getMessage();
 }
 ```
