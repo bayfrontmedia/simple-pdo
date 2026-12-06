@@ -77,9 +77,7 @@ Once an instance is created, you can begin using Simple PDO.
 - [getQueryTime](#getquerytime)
 - [getTotalQueries](#gettotalqueries)
 
-<hr />
-
-### addConnection
+## addConnection
 
 **Description:**
 
@@ -111,9 +109,7 @@ try {
 }
 ```
 
-<hr />
-
-### useConnection
+## useConnection
 
 **Description:**
 
@@ -143,9 +139,7 @@ try {
 }
 ```
 
-<hr />
-
-### getConnection
+## getConnection
 
 **Description:**
 
@@ -175,9 +169,7 @@ try {
 }
 ```
 
-<hr />
-
-### getCurrentConnection
+## getCurrentConnection
 
 **Description:**
 
@@ -197,9 +189,7 @@ Returns the raw `PDO` instance of the current database.
 $pdo = $db->getCurrentConnection();
 ```
 
-<hr />
-
-### getCurrentConnectionName
+## getCurrentConnectionName
 
 **Description:**
 
@@ -219,9 +209,7 @@ Returns name of the current database connection.
 echo $db->getCurrentConnectionName();
 ```
 
-<hr />
-
-### getConnectionNames
+## getConnectionNames
 
 **Description:**
 
@@ -241,9 +229,7 @@ Returns array of all database connection names.
 print_r($db->getConnectionNames());
 ```
 
-<hr />
-
-### connectionExists
+## connectionExists
 
 **Description:**
 
@@ -265,9 +251,7 @@ if ($db->connectionExists('backup')) {
 }
 ```
 
-<hr />
-
-### query
+## query
 
 **Description:**
 
@@ -298,9 +282,7 @@ $db->query("INSERT INTO items (name, description, color, quantity, price) VALUES
     ]);
 ```
 
-<hr />
-
-### select
+## select
 
 **Description:**
 
@@ -328,9 +310,7 @@ $results = $db->select("SELECT * FROM items WHERE price > :min_price", [
 ]);
 ```
 
-<hr />
-
-### row
+## row
 
 **Description:**
 
@@ -358,9 +338,7 @@ $result = $db->row("SELECT * FROM items WHERE id = :id", [
 ]);
 ```
 
-<hr />
-
-### single
+## single
 
 **Description:**
 
@@ -387,9 +365,7 @@ $result = $db->single("SELECT description FROM items WHERE id = :id", [
 ]);
 ```
 
-<hr />
-
-### table
+## table
 
 **Description:**
 
@@ -419,9 +395,7 @@ $results = $db->table('items')
     ->get();
 ```
 
-<hr />
-
-### insert
+## insert
 
 **Description:**
 
@@ -457,9 +431,7 @@ $db->insert('items', [
 ]);
 ```
 
-<hr />
-
-### update
+## update
 
 **Description:**
 
@@ -497,9 +469,7 @@ $db->update('items', [
 ]);
 ```
 
-<hr />
-
-### delete
+## delete
 
 **Description:**
 
@@ -535,9 +505,7 @@ $db->delete('items', [
 $db->delete('items', Db::ALL_ROWS);
 ```
 
-<hr />
-
-### count
+## count
 
 **Description:**
 
@@ -564,9 +532,7 @@ $count = $db->count('items', [
 ]);
 ```
 
-<hr />
-
-### exists
+## exists
 
 **Description:**
 
@@ -593,9 +559,7 @@ $exists = $db->exists('items', [
 ]);
 ```
 
-<hr />
-
-### sum
+## sum
 
 **Description:**
 
@@ -625,9 +589,7 @@ $sum = $db->sum('items', 'quantity', [
 ]);
 ```
 
-<hr />
-
-### transaction
+## transaction
 
 **Description:**
 
@@ -664,9 +626,7 @@ $order_id = $db->transaction(function (Db $db): string {
 });
 ```
 
-<hr />
-
-### beginTransaction
+## beginTransaction
 
 **Description:**
 
@@ -699,9 +659,7 @@ $db->beginTransaction();
 $db->commitTransaction();
 ```
 
-<hr />
-
-### commitTransaction
+## commitTransaction
 
 **Description:**
 
@@ -719,9 +677,7 @@ Commits a transaction.
 
 - `Bayfront\SimplePdo\Exceptions\TransactionException`
 
-<hr />
-
-### rollbackTransaction
+## rollbackTransaction
 
 **Description:**
 
@@ -739,9 +695,7 @@ Cancels a transaction which has begun, and rolls back any modifications since th
 
 - `Bayfront\SimplePdo\Exceptions\TransactionException`
 
-<hr />
-
-### inTransaction
+## inTransaction
 
 **Description:**
 
@@ -755,9 +709,7 @@ Checks if a transaction is active.
 
 - (bool)
 
-<hr />
-
-### getLastQuery
+## getLastQuery
 
 **Description:**
 
@@ -779,9 +731,7 @@ Including parameters is for debugging purposes only, and the result should never
 echo $db->getLastQuery(true);
 ```
 
-<hr />
-
-### getLastParameters
+## getLastParameters
 
 **Description:**
 
@@ -801,9 +751,7 @@ Returns last query parameters.
 print_r($db->getLastParameters());
 ```
 
-<hr />
-
-### rowCount
+## rowCount
 
 **Description:**
 
@@ -823,9 +771,7 @@ Returns the number of rows affected by the last statement.
 echo $db->rowCount();
 ```
 
-<hr />
-
-### lastInsertId
+## lastInsertId
 
 **Description:**
 
@@ -845,9 +791,7 @@ Returns the ID of the last inserted row.
 echo $db->lastInsertId();
 ```
 
-<hr />
-
-### getQueryTime
+## getQueryTime
 
 **Description:**
 
@@ -869,9 +813,7 @@ including queries executed by query builders created with [table](#table).
 echo $db->getQueryTime();
 ```
 
-<hr />
-
-### getTotalQueries
+## getTotalQueries
 
 **Description:**
 

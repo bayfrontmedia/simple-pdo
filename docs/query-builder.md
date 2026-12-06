@@ -5,6 +5,8 @@ A query builder is useful to dynamically create queries,
 such as for an API to create a query based on the URL query string.
 
 - [Usage](#usage)
+- [Recording query durations](#recording-query-durations)
+- [Enums](#enums)
 - [Public methods](#public-methods)
 - [Examples](#examples)
 
@@ -19,7 +21,7 @@ $query = $db->table('items'); // $db as a Db instance
 
 A query builder can also be created with a `PDO` instance.
 For more information on creating a `PDO` instance, [see PDO](pdo.md).
-An optional callback receives the duration in seconds of each executed query:
+An optional callback receives the duration of each executed query (see [recording query durations](#recording-query-durations)):
 
 ```php
 use Bayfront\SimplePdo\Query;
@@ -33,6 +35,108 @@ $query = new Query($pdo, function (float $duration): void {
 
 A failed query throws a `Bayfront\SimplePdo\Exceptions\QueryException`.
 The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed.
+
+## Recording query durations
+
+The optional second parameter of the `Query` constructor is a `Closure`,
+which is called once for each query the query builder executes.
+It receives a single `float` argument: the duration of the query in seconds.
+
+```php
+use Bayfront\SimplePdo\Query;
+
+$query = new Query($pdo, function (float $duration): void {
+    error_log('Query took ' . round($duration * 1000, 2) . 'ms');
+});
+```
+
+**When the callback is called**
+
+- Once each time [get](#get), [cursor](#cursor), [row](#row), [single](#single) or [aggregate](#aggregate) executes a query
+- For [cursor](#cursor), when the query is executed, which is when iteration of the `Generator` begins
+- Even if the query fails, before the `QueryException` is thrown, so failed queries are also recorded
+- Never when a query is only built, such as with [toSql](#tosql) or [getParameters](#getparameters)
+
+**What is measured**
+
+The duration includes preparing the statement, binding its parameters and executing it.
+It does not include fetching the rows of the result, so a query which returns many rows
+may take longer overall than the recorded duration.
+The duration is measured with `hrtime`, so it is not affected by changes to the system clock.
+
+**Reusing a query builder**
+
+The callback is kept when the query builder is [reset](#reset) or cloned,
+so every query executed by the same instance (or its clones) is recorded.
+
+**Using a `Db` instance**
+
+When a query builder is created using the `table` method of a [Db](README.md#table) instance,
+a callback is provided automatically.
+It records the duration with the connection the query builder uses,
+so it is included in the `Db` instance's [getQueryTime](README.md#getquerytime) and [getTotalQueries](README.md#gettotalqueries).
+There is no need to provide a callback in this case.
+
+**Passing a method or function**
+
+The callback must be a `Closure`.
+To use an existing method or function, use the first-class callable syntax:
+
+```php
+$query = new Query($pdo, $logger->recordQuery(...)); // recordQuery(float $duration): void
+
+$query = new Query($pdo, record_query_duration(...));
+```
+
+**Example: Totals for a request**
+
+```php
+use Bayfront\SimplePdo\Operator;
+use Bayfront\SimplePdo\Query;
+
+$count = 0;
+$total = 0.0;
+
+$query = new Query($pdo, function (float $duration) use (&$count, &$total): void {
+    $count++;
+    $total += $duration;
+});
+
+$items = $query->table('items')
+    ->where('price', Operator::LESS_THAN, 50)
+    ->get();
+
+$total_items = $query->aggregate('COUNT');
+
+echo $count . ' queries in ' . round($total, 3) . ' seconds'; // 2 queries in 0.001 seconds
+```
+
+**Example: Logging slow queries**
+
+The callback only receives the duration.
+To log the query itself, capture the query builder and use [toSql](#tosql):
+
+```php
+use Bayfront\SimplePdo\Query;
+
+$query = new Query($pdo, function (float $duration) use (&$query): void {
+
+    if ($duration > 0.5) {
+        error_log('Slow query (' . round($duration, 3) . 's): ' . $query->toSql());
+    }
+
+});
+```
+
+`toSql` returns the query as currently built by [get](#get), [cursor](#cursor), [row](#row) and [single](#single).
+For [aggregate](#aggregate), the executed query differs, as it selects the aggregate function instead of the columns,
+and does not include the `ORDER BY`, `LIMIT` and `OFFSET` clauses.
+
+Avoid logging the result of `toSql(true)`, as it includes the query's values, which may be sensitive.
+
+> **NOTE:** The callback should not throw an exception.
+> Anything it throws is thrown by the method which executed the query, in place of its result,
+> or in place of the `QueryException` if the query failed.
 
 ## Enums
 
@@ -79,9 +183,7 @@ which is useful when building a query from a URL query string.
 - [toSql](#tosql)
 - [getParameters](#getparameters)
 
-<hr />
-
-### reset
+## reset
 
 **Description:**
 
@@ -96,9 +198,7 @@ To reuse a partially built query, use `clone` instead.
 
 - (self)
 
-<hr />
-
-### raw
+## raw
 
 **Description:**
 
@@ -130,9 +230,7 @@ $query->table('items')
     ->get();
 ```
 
-<hr />
-
-### table
+## table
 
 **Description:**
 
@@ -159,9 +257,7 @@ When using joins, columns of the joined tables must include the table name, such
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### distinct
+## distinct
 
 **Description:**
 
@@ -175,9 +271,7 @@ Add a `DISTINCT` clause to the query.
 
 - (self)
 
-<hr />
-
-### innerJoin
+## innerJoin
 
 **Description:**
 
@@ -204,9 +298,7 @@ Additional conditions are bound as parameters:
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### leftJoin
+## leftJoin
 
 **Description:**
 
@@ -242,9 +334,7 @@ $query->leftJoin('vendors', 'items.vendor_id', 'vendors.id', [
 ]);
 ```
 
-<hr />
-
-### rightJoin
+## rightJoin
 
 **Description:**
 
@@ -271,9 +361,7 @@ Additional conditions are bound as parameters:
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### select
+## select
 
 **Description:**
 
@@ -301,9 +389,7 @@ If no columns are selected, all columns will be returned.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### where
+## where
 
 **Description:**
 
@@ -373,9 +459,7 @@ The column and value can be a raw expression, such as a MySQL function, by using
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### orWhere
+## orWhere
 
 **Description:**
 
@@ -397,9 +481,7 @@ See [where](#where).
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### startGroup
+## startGroup
 
 **Description:**
 
@@ -423,9 +505,7 @@ Otherwise, a `QueryException` is thrown.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### endGroup
+## endGroup
 
 **Description:**
 
@@ -443,9 +523,7 @@ End clause with closing parentheses.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`: If there is no group to end, or the group has no conditions
 
-<hr />
-
-### groupBy
+## groupBy
 
 **Description:**
 
@@ -465,9 +543,7 @@ Aliases defined in [select](#select) can be used.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### orderBy
+## orderBy
 
 **Description:**
 
@@ -495,9 +571,7 @@ Aliases defined in [select](#select) can be used.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### orderByRand
+## orderByRand
 
 **Description:**
 
@@ -513,9 +587,7 @@ Adds an `ORDER BY RAND()` clause.
 
 - (self)
 
-<hr />
-
-### limit
+## limit
 
 **Description:**
 
@@ -533,9 +605,7 @@ Adds a `LIMIT` clause.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### offset
+## offset
 
 **Description:**
 
@@ -555,9 +625,7 @@ A [limit](#limit) must also be defined, or a `QueryException` is thrown when the
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### get
+## get
 
 **Description:**
 
@@ -575,9 +643,7 @@ Get the result set from a table.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### cursor
+## cursor
 
 **Description:**
 
@@ -598,9 +664,7 @@ Get the result set from a table, one row at a time as a `Generator`.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### row
+## row
 
 **Description:**
 
@@ -618,9 +682,7 @@ Get a single row from a table, or `false` if not existing.
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### single
+## single
 
 **Description:**
 
@@ -639,9 +701,7 @@ If more than one field was defined by [select](#select), the first field will be
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### aggregate
+## aggregate
 
 **Description:**
 
@@ -680,9 +740,7 @@ MySQL returns `COUNT` as an integer, and `SUM` and `AVG` of exact values (such a
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### toSql
+## toSql
 
 **Description:**
 
@@ -702,9 +760,7 @@ Including parameters is for debugging purposes only, and the result should never
 
 - `Bayfront\SimplePdo\Exceptions\QueryException`
 
-<hr />
-
-### getParameters
+## getParameters
 
 **Description:**
 
@@ -728,8 +784,6 @@ $results = $query->table('items')
     ->get();
 ```
 
-<hr />
-
 Select all records from `items` table where `price` is greater than `20.00`:
 
 ```php
@@ -740,8 +794,6 @@ $results = $query->table('items')
     ->where('price', Operator::GREATER_THAN, '20.00')
     ->get();
 ```
-
-<hr />
 
 Select `name`, `color`, `quantity`, `supplier->location` and `supplier->email` as `supplier_email` records from `items` table where `price` is greater than `20.00` and `supplier->name` starts with `a`:
 
@@ -762,8 +814,6 @@ $results = $query->table('items')
 ```
 
 This example represents a column named `supplier` with type of `json`.
-
-<hr />
 
 Select up to 10 results for `name`, `color`, `quantity` from `items` table where `description` contains the word "fluffy", and the price is less than `50.00`, ordered by `name` descending.
 Also, get the total number of rows found for the query.
@@ -789,8 +839,6 @@ $results = $query->table('items')
 $total_count = $query->aggregate(Aggregate::COUNT);
 ```
 
-<hr />
-
 Select the name from `items` where `price` is greater than `20.00` 
 or where `price` is less than `5.00` and quantity is less than `10` (using clause groups):
 
@@ -809,8 +857,6 @@ $results = $query->table('items')
     ->endGroup()
     ->get();
 ```
-
-<hr />
 
 Example using `LEFT JOIN`.
 Columns of joined tables must include the table name:
