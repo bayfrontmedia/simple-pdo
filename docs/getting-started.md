@@ -42,7 +42,7 @@ The `create` static method may throw the following exceptions on failure:
 
 ```php
 use Bayfront\SimplePdo\DbFactory;
-use Bayfront\SimplePdo\Exceptions\SimplePDOException;
+use Bayfront\SimplePdo\Exceptions\SimplePdoException;
 
 $config = [ 
     'primary' => [ // Connection name
@@ -67,10 +67,17 @@ try {
 
     $db = DbFactory::create($config);
 
-} catch (SimplePDOException $e) {
+} catch (SimplePdoException $e) {
     die($e->getMessage());
 }
 ```
+
+The `MySql` adapter also accepts an optional `charset` key (default: `utf8mb4`),
+and an optional `options` array of `PDO` connection options.
+For its default options, see [PDO](pdo.md#using-an-adapter).
+
+The `adapter` can be the name of an included adapter (such as `MySql`),
+or the fully qualified class name of a custom adapter which implements `Bayfront\SimplePdo\Interfaces\AdapterInterface`.
 
 The array keys define the connection names.
 Each name must be unique, and each connection must specify a valid adapter.

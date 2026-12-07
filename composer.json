@@ -1,8 +1,8 @@
 {
   "name": "bayfrontmedia/simple-pdo",
-  "description": "A simple and secure database abstraction layer which utilizes the PDO interface and supports working with multiple databases.",
+  "description": "A simple and secure MySQL database abstraction layer which utilizes the PDO interface and supports working with multiple databases.",
   "homepage": "https://github.com/bayfrontmedia/simple-pdo",
-  "license" : "MIT",
+  "license": "MIT",
   "type": "library",
   "keywords": [
     "php",
@@ -26,13 +26,28 @@
     "preferred-install": "dist"
   },
   "require": {
-    "php": "^8.0",
-    "bayfrontmedia/php-array-helpers": "^2.0",
-    "ext-pdo": "*"
+    "php": "^8.4",
+    "ext-pdo": "*",
+    "ext-pdo_mysql": "*"
   },
   "autoload": {
     "psr-4": {
       "Bayfront\\SimplePdo\\": "src/"
     }
+  },
+  "require-dev": {
+    "ext-pdo_sqlite": "*",
+    "phpstan/phpstan": "^2.0",
+    "phpunit/phpunit": "^12.5 || ^13.5"
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Bayfront\\SimplePdo\\PHPStan\\": "phpstan/",
+      "Bayfront\\SimplePdo\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "analyse": "phpstan analyse",
+    "test": "phpunit"
   }
 }
