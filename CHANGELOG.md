@@ -69,6 +69,10 @@ values (when using the `MySql` adapter)
 - **Breaking:** `Db::sum()` now returns `int|float` instead of truncating to an `int`
 - **Breaking:** `Db::select()` now returns an `array`
 - **Breaking:** `Db::query()` and `Db::insert()` now return the number of affected rows instead of `true`
+- **Breaking:** `Db::row()` now returns `array|object|false` and `Db::single()` returns `int|float|string|null|false` 
+instead of `mixed`, which affects classes extending `Db` which override them
+- **Breaking:** The starts with, ends with and has operators of `Query` now throw `QueryException` for a `null` value, 
+which would otherwise match everything
 - **Breaking:** `Db::lastInsertId()` now uses the connection the last query was executed on, instead of the current connection
 - **Breaking:** Booleans are now bound as integers by `Db`, consistent with `Query`
 - **Breaking:** `Query` operators, conditions and aggregates are now enums. 
@@ -117,12 +121,13 @@ with characters which could be used for markup replaced
 - `Query::select()` with no columns now selects all columns
 - `Db` and `Query` now use a single class to prepare, bind and execute queries, 
 and record query durations (including failed queries)
-- `Db` now releases each statement once its result has been fetched
+- `Db` and `Query` now release each statement once its result has been fetched, even if fetching fails
 - `Db` now tracks a count and total duration per connection, instead of storing every duration
 - `Db` and `Query` now use `hrtime`, typed properties and strict types
 - `Query` now builds the `WHERE` clause from a list of conditions, and the JSON result formatting is skipped 
 when no JSON keys are selected
 - `MySql` adapter configuration errors now include the name of the invalid key
+- `DbFactory` configuration errors now shorten the connection name, with characters which could be used for markup replaced
 - `DbFactory` now only accepts adapters which implement `AdapterInterface`
 - `Db::getQueryTime()` now returns a rounded float
 
@@ -141,8 +146,9 @@ and an offset without a limit
 instead of the one the query was executed on
 - Fixed `Query::aggregate()` returning a result (such as a count of `1`) when no table was specified
 - Fixed `Query` replacing the value of a selected JSON column when one of its keys was also selected
-- Fixed `Db` throwing `PDOException` instead of `QueryException`, and not releasing the statement, 
+- Fixed `Db` and `Query` throwing `PDOException` instead of `QueryException`, and not releasing the statement, 
 when an error occurred while fetching a result
+- Fixed `Query::cursor()` not releasing the statement when the `Generator` is stopped early
 
 ## [5.4.5] - 2026.07.17
 

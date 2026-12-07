@@ -203,6 +203,17 @@ final class QueryTest extends TestCase
 
     }
 
+    public function testLikeOperatorsRejectNull(): void
+    {
+
+        $this->assertAllThrow([
+            fn() => $this->getQuery()->table('items')->where('name', Operator::HAS, null),
+            fn() => $this->getQuery()->table('items')->where('name', 'isw', null),
+            fn() => $this->getQuery()->table('items')->orWhere('name', '!ew', null),
+        ]);
+
+    }
+
     public function testLikeOperatorsEscapeWildcards(): void
     {
 
@@ -545,6 +556,44 @@ final class QueryTest extends TestCase
 
         $this->expectException(QueryException::class);
         $this->getQuery()->table('missing')->get();
+
+    }
+
+    public function testFetchErrorsAreWrappedAndStatementsReleased(): void
+    {
+
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [FailingFetchStatement::class]);
+
+        $query = new Query($pdo)->table('items');
+
+        FailingFetchStatement::$closed = 0;
+
+        $this->assertAllThrow([
+            fn() => $query->get(),
+            fn() => $query->row(),
+            fn() => $query->single(),
+            fn() => $query->aggregate(Aggregate::COUNT),
+            fn() => iterator_to_array($query->cursor()),
+        ]);
+
+        $this->assertSame(5, FailingFetchStatement::$closed);
+
+    }
+
+    public function testCursorReleasesStatementWhenStoppedEarly(): void
+    {
+
+        $query = $this->getQuery()->table('items')->orderBy(['id']);
+
+        foreach ($query->cursor() as $row) {
+            $this->assertSame(1, $row['id']);
+            break;
+        }
+
+        // The released connection can execute the next query
+        $this->assertSame(3, $query->aggregate(Aggregate::COUNT));
 
     }
 

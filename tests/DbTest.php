@@ -339,6 +339,16 @@ final class DbTest extends TestCase
 
         $db = new Db($pdo);
 
+        FailingFetchStatement::$closed = 0;
+
+        $this->assertAllThrow([
+            fn() => $db->select('SELECT * FROM items'),
+            fn() => $db->row('SELECT * FROM items'),
+            fn() => $db->single('SELECT * FROM items'),
+        ]);
+
+        $this->assertSame(3, FailingFetchStatement::$closed);
+
         try {
             $db->select('SELECT * FROM items');
             $this->fail('Expected QueryException');

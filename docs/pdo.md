@@ -35,6 +35,24 @@ By default, the `MySql` adapter:
 - Rejects queries containing more than one statement (`Pdo\Mysql::ATTR_MULTI_STATEMENTS`)
 
 Any of these can be changed using the `options` array, which overrides the defaults.
+Enabling both emulated prepared statements and multiple statements per query is not recommended,
+as it weakens the protection against SQL injection.
+
+To connect using TLS, add the `Pdo\Mysql::ATTR_SSL_*` options. For example:
+
+```php
+use Pdo\Mysql;
+
+$config = [
+    // ...
+    'options' => [
+        Mysql::ATTR_SSL_CA => '/path/to/ca.pem', // Certificate authority used to verify the server
+        Mysql::ATTR_SSL_VERIFY_SERVER_CERT => true,
+        // Mysql::ATTR_SSL_CERT => '/path/to/client-cert.pem', // Optional client certificate
+        // Mysql::ATTR_SSL_KEY => '/path/to/client-key.pem' // Optional client key
+    ]
+];
+```
 
 The `UnableToConnectException` message is generic to avoid exposing connection details.
 The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed.

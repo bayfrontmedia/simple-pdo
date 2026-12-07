@@ -11,7 +11,8 @@ a `PDO` instance is required.
 For more information on creating a `PDO` instance, see [PDO](pdo.md).
 
 Simple PDO sets the `PDO::ATTR_ERRMODE` attribute of every `PDO` instance it uses to `PDO::ERRMODE_EXCEPTION`.
-A failed query throws a `Bayfront\SimplePdo\Exceptions\QueryException` with a generic message which includes the SQLSTATE error code.
+A failed query throws a `Bayfront\SimplePdo\Exceptions\QueryException` 
+with a generic message which includes the SQLSTATE error code.
 The original `PDOException` is available using `getPrevious()`, and should only be logged, never displayed,
 as it may contain parts of the query or its values.
 
@@ -20,7 +21,8 @@ and floats, strings and `Stringable` objects as strings. Any other value throws 
 Named parameters can be given with or without a leading `:`.
 
 Table and column names (such as those used with `insert`, `update`, `delete`, `count`, `exists` and `sum`)
-must be valid identifiers (letters, numbers, `_` and `$`, not starting with a number, with `.` separating the database or table from the column).
+must be valid identifiers (letters, numbers, `_` and `$`, not starting with a number, with `.` 
+separating the database or table from the column).
 They are quoted automatically, and a `Bayfront\SimplePdo\Exceptions\QueryException` is thrown for anything else.
 
 ## Query builder
@@ -327,7 +329,7 @@ Returns a single row from a table, or `false` if not existing.
 
 **Returns:**
 
-- (mixed)
+- (array|object|false)
 
 **Throws:**
 
@@ -354,7 +356,7 @@ Returns a single column from a single row of a table, or `false` if not existing
 
 **Returns:**
 
-- (mixed)
+- (int|float|string|null|false)
 
 **Throws:**
 

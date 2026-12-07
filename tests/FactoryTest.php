@@ -42,6 +42,13 @@ final class FactoryTest extends TestCase
 
         }
 
+        try {
+            DbFactory::create(['<b>one</b>' => ['adapter' => 'Missing']]);
+            $this->fail('Expected ConfigurationException');
+        } catch (ConfigurationException $e) {
+            $this->assertStringContainsString('(?b>one??b>)', $e->getMessage());
+        }
+
         $this->expectException(ConfigurationException::class);
         DbFactory::create(['one' => 'MySql']);
 

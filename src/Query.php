@@ -8,6 +8,7 @@ use Bayfront\SimplePdo\Exceptions\QueryException;
 use Closure;
 use Generator;
 use PDO;
+use PDOException;
 use PDOStatement;
 use Stringable;
 
@@ -662,6 +663,12 @@ final class Query
 
             [$negated, $case_sensitive, $prefix, $suffix] = $like;
 
+            // A null value would match everything (LIKE '%%'), so it is not allowed
+
+            if ($value === null) {
+                throw new QueryException('Unable to build query: invalid value for operator (' . $operator->value . ') for column (' . Identifier::describe($column_name) . ')');
+            }
+
             // CAST AS BINARY replaces the BINARY operator, which is deprecated as of MySQL 8.0.27
 
             $sql = ($case_sensitive ? 'CAST(' . $column . ' AS BINARY)' : $column)
@@ -755,7 +762,7 @@ final class Query
      * The eq and !eq operators with a null value will check for IS NULL and IS NOT NULL.
      *
      * Wildcard characters (% and _) within a value used with the starts with, ends with and has operators
-     * are matched literally.
+     * are matched literally. A QueryException is thrown if their value is null, as it would match everything.
      *
      * The starts with, ends with and has operators compare binary values, so they are case-sensitive.
      * The case-insensitive versions (isw, iew and ihas) use the collation of the column,
@@ -1174,7 +1181,7 @@ final class Query
     public function get(): array
     {
 
-        $rows = $this->execute($this->build())->fetchAll(PDO::FETCH_ASSOC);
+        $rows = Executor::fetch($this->execute($this->build()), fn(PDOStatement $stmt): array => $stmt->fetchAll(PDO::FETCH_ASSOC));
 
         if (empty($this->json_columns)) {
             return $rows;
@@ -1200,8 +1207,30 @@ final class Query
         $stmt = $this->execute($this->build());
         $format = !empty($this->json_columns);
 
-        while (is_array($row = $stmt->fetch(PDO::FETCH_ASSOC))) {
-            yield $format ? $this->formatRow($row) : $row;
+        // The statement is released when all rows have been fetched, the Generator is destroyed, or fetching fails
+
+        try {
+
+            while (true) {
+
+                try {
+                    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+                } catch (PDOException $e) {
+                    throw Executor::wrap($e);
+                }
+
+                if (!is_array($row)) {
+                    break;
+                }
+
+                yield $format ? $this->formatRow($row) : $row;
+
+            }
+
+        } finally {
+
+            $stmt->closeCursor();
+
         }
 
     }
@@ -1215,7 +1244,7 @@ final class Query
     public function row(): array|false
     {
 
-        $row = $this->execute($this->build())->fetch(PDO::FETCH_ASSOC);
+        $row = Executor::fetch($this->execute($this->build()), fn(PDOStatement $stmt): mixed => $stmt->fetch(PDO::FETCH_ASSOC));
 
         if (!is_array($row)) {
             return false;
@@ -1234,7 +1263,7 @@ final class Query
      */
     public function single(): mixed
     {
-        return $this->execute($this->build())->fetchColumn();
+        return Executor::fetch($this->execute($this->build()), fn(PDOStatement $stmt): mixed => $stmt->fetchColumn());
     }
 
     /**
@@ -1289,7 +1318,7 @@ final class Query
         $query = 'SELECT ' . $aggregate->toSql($column === '*' ? '*' : $this->resolveColumn($column))
             . $this->buildConditions();
 
-        $value = $this->execute($query)->fetchColumn();
+        $value = Executor::fetch($this->execute($query), fn(PDOStatement $stmt): mixed => $stmt->fetchColumn());
 
         return $value === false ? null : $value;
 

@@ -209,28 +209,11 @@ class Db
         $this->last_query = $query;
         $this->last_db_name = $this->current_db_name;
         $this->parameters = $params;
-        $this->row_count = 0;
+        $this->row_count = 0; // In case the query fails to execute
 
         $stmt = Executor::execute($this->getCurrentConnection(), $query, $params, $this->recorder($this->current_db_name));
 
-        try {
-
-            $result = $fetch($stmt);
-
-            $this->row_count = $stmt->rowCount();
-
-        } catch (PDOException $e) {
-
-            // The message is not exposed, as it may contain parts of the query or its values
-            throw new QueryException('Unable to execute query (SQLSTATE ' . $e->getCode() . ')', 0, $e);
-
-        } finally {
-
-            $stmt->closeCursor();
-
-        }
-
-        return $result;
+        return Executor::fetch($stmt, $fetch, $this->row_count);
 
     }
 
@@ -353,15 +336,15 @@ class Db
      * @param string $query
      * @param array<mixed> $params
      * @param bool $return_array When false, the row will be returned as an object
-     * @return mixed
+     * @return array<string, mixed>|object|false
      * @throws QueryException
      */
-    public function row(string $query, array $params = [], bool $return_array = true): mixed
+    public function row(string $query, array $params = [], bool $return_array = true): array|object|false
     {
 
         $mode = $return_array ? PDO::FETCH_ASSOC : PDO::FETCH_OBJ;
 
-        return $this->run($query, $params, fn(PDOStatement $stmt): mixed => $stmt->fetch($mode));
+        return $this->run($query, $params, fn(PDOStatement $stmt): array|object|false => $stmt->fetch($mode));
 
     }
 
@@ -370,12 +353,12 @@ class Db
      *
      * @param string $query
      * @param array<mixed> $params
-     * @return mixed
+     * @return int|float|string|null|false
      * @throws QueryException
      */
-    public function single(string $query, array $params = []): mixed
+    public function single(string $query, array $params = []): int|float|string|null|false
     {
-        return $this->run($query, $params, fn(PDOStatement $stmt): mixed => $stmt->fetchColumn());
+        return $this->run($query, $params, fn(PDOStatement $stmt): int|float|string|null|false => $stmt->fetchColumn());
     }
 
     /**

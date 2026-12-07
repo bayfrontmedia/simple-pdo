@@ -12,12 +12,26 @@ use PDOStatement;
 use Stringable;
 
 /**
- * Prepares, binds and executes queries for Db and Query.
+ * Prepares, binds and executes queries, and fetches their results, for Db and Query.
  *
  * @internal
  */
 final class Executor
 {
+
+    /**
+     * Wrap a PDOException in a QueryException.
+     *
+     * The message is not exposed, as it may contain parts of the query or its values.
+     * The original exception is available using getPrevious().
+     *
+     * @param PDOException $e
+     * @return QueryException
+     */
+    public static function wrap(PDOException $e): QueryException
+    {
+        return new QueryException('Unable to execute query (SQLSTATE ' . $e->getCode() . ')', 0, $e);
+    }
 
     /**
      * Prepare and execute a query, binding each parameter with the most applicable type.
@@ -73,14 +87,51 @@ final class Executor
 
         } catch (PDOException $e) {
 
-            // The message is not exposed, as it may contain parts of the query or its values
-            throw new QueryException('Unable to execute query (SQLSTATE ' . $e->getCode() . ')', 0, $e);
+            throw self::wrap($e);
 
         } finally {
 
             if ($on_complete !== null) {
                 $on_complete((hrtime(true) - $start) / 1e9);
             }
+
+        }
+
+    }
+
+    /**
+     * Fetch the result of an executed statement, then release the statement.
+     *
+     * The statement is released even if fetching fails, so the connection can be used for the next query.
+     *
+     * @template T
+     * @param PDOStatement $stmt
+     * @param Closure(PDOStatement): T $fetch Receives the statement and returns the result
+     * @param int|null $row_count Set to the number of rows affected by the statement (0 if fetching fails)
+     * @param-out int $row_count
+     * @return T
+     * @throws QueryException
+     */
+    public static function fetch(PDOStatement $stmt, Closure $fetch, ?int &$row_count = null): mixed
+    {
+
+        $row_count = 0;
+
+        try {
+
+            $result = $fetch($stmt);
+
+            $row_count = $stmt->rowCount();
+
+            return $result;
+
+        } catch (PDOException $e) {
+
+            throw self::wrap($e);
+
+        } finally {
+
+            $stmt->closeCursor();
 
         }
 

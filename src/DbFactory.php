@@ -57,7 +57,7 @@ final class DbFactory
             $name = (string)$name;
 
             if (!is_array($db_config) || ($adapter = self::resolveAdapter($db_config['adapter'] ?? null)) === null) {
-                throw new ConfigurationException('Invalid database configuration (' . $name . '): adapter not specified or does not exist');
+                throw new ConfigurationException('Invalid database configuration (' . Identifier::describe($name) . '): adapter not specified or does not exist');
             }
 
             $pdo = $adapter::connect($db_config);

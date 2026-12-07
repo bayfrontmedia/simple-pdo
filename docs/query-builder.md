@@ -439,7 +439,7 @@ The `VALUE_*` constants can be used for this purpose.
 The `eq` and `!eq` operators with a `null` value will check for `IS NULL` and `IS NOT NULL`.
 
 Wildcard characters (`%` and `_`) within a value used with the starts with, 
-ends with and has operators are matched literally.
+ends with and has operators are matched literally. A `QueryException` is thrown if their value is `null`, as it would match everything.
 
 The starts with, ends with and has operators compare binary values, so they are case-sensitive.
 The case-insensitive versions (`isw`, `iew` and `ihas`) use the collation of the column,
