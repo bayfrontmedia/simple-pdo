@@ -9,7 +9,7 @@ use Bayfront\SimplePdo\Exceptions\InvalidDatabaseException;
 use Bayfront\SimplePdo\Exceptions\UnableToConnectException;
 use Bayfront\SimplePdo\Interfaces\AdapterInterface;
 
-class DbFactory
+final class DbFactory
 {
 
     private const string ADAPTER_NAMESPACE = 'Bayfront\SimplePdo\Adapters\\';

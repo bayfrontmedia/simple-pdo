@@ -15,10 +15,16 @@ use Stringable;
 final class Interpolator
 {
 
+    // Quoted strings and identifiers (which are skipped), or a placeholder
+    private const string TOKEN_PATTERN = '/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"|`(?:[^`]|``)*`|\?|:(\w+)/s';
+
     /**
      * Replaces placeholders of a query with their quoted values.
      *
      * This is for debugging purposes only, and the result should never be executed.
+     *
+     * Placeholders within quoted strings and identifiers are not replaced,
+     * as they are not placeholders.
      *
      * @param PDO $pdo
      * @param string $query
@@ -40,7 +46,11 @@ final class Interpolator
 
         $position = 0;
 
-        return (string)preg_replace_callback('/\?|:(\w+)/', function (array $matches) use ($values, $pdo, &$position): string {
+        return (string)preg_replace_callback(self::TOKEN_PATTERN, function (array $matches) use ($values, $pdo, &$position): string {
+
+            if (in_array($matches[0][0], ["'", '"', '`'], true)) { // Quoted string or identifier
+                return $matches[0];
+            }
 
             $key = $matches[0] === '?' ? $position++ : ($matches[1] ?? '');
 

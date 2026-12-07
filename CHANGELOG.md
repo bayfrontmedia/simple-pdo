@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities
 
-## [6.0.0] - Upcoming
+## [6.0.0] - 2026.06.06
 
 ### Added
 
@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added support for custom adapters to `DbFactory`, using their fully qualified class name
 - Added optional `$conditions` parameter to the `innerJoin`, `leftJoin` and `rightJoin` methods of the `Query` class, whose values are bound as parameters
 - Added support for starting a group as the first item of another group with `Query::startGroup()`
-- Added PHPUnit tests (including MySQL integration tests), PHPStan (level 9) and a GitHub Actions workflow
+- Added PHPUnit tests (including MySQL integration tests), PHPStan (level 9) and a GitHub Actions workflow, which tests PHP 8.4 and 8.5 with MySQL 8.0 and 8.4
 
 ### Changed
 
@@ -53,10 +53,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `Db::update()` now returns `true` when any rows matched, including rows which already had the given values (when using the `MySql` adapter)
 - **Breaking:** `Db::sum()` now returns `int|float` instead of truncating to an `int`
 - **Breaking:** `Db::select()` now returns an `array`
+- **Breaking:** `Db::query()` and `Db::insert()` now return the number of affected rows instead of `true`
+- **Breaking:** `Db::lastInsertId()` now uses the connection the last query was executed on, instead of the current connection
 - **Breaking:** Booleans are now bound as integers by `Db`, consistent with `Query`
 - **Breaking:** `Query` operators, conditions and aggregates are now enums. The `OPERATOR_*`, `CONDITION_*` and `AGGREGATE_*` constants were removed; their string values can still be used
 - **Breaking:** `Query::getLastQuery()` and `Query::getLastParameters()` were renamed to `toSql()` and `getParameters()`, as they return the query as currently built
+- **Breaking:** `Db::getLastQuery()` and `Db::getLastParameters()` were renamed to `toSql()` and `getParameters()`, to match `Query`
 - **Breaking:** The protected `Query::getQuery()` method was removed; use `toSql()` instead
+- **Breaking:** The `Query`, `DbFactory` and `MySql` classes are now `final`. `Db` can still be extended
+- **Breaking:** `Query` now throws `QueryException` when a query is built or executed without a table
+- **Breaking:** When a JSON column and one of its keys are both selected with `Query::select()`, the column's value is kept and the key is returned with the label `COLUMN->KEY`
+- **Breaking:** When JSON columns of different tables with the same name are selected with `Query::select()`, their keys are returned under the table and column name (such as `vendors.meta`) instead of overwriting each other
 - **Breaking:** `Query::row()` now returns `array|false`
 - **Breaking:** The starts with, ends with and has operators of `Query` now match `%` and `_` in values literally, using `ESCAPE '!'` so they are not affected by the `NO_BACKSLASH_ESCAPES` SQL mode
 - **Breaking:** The case-sensitive operators of `Query` now use `CAST(column AS BINARY)` instead of the `BINARY` operator, which is deprecated as of MySQL 8.0.27
@@ -67,10 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `Query::limit()` and `Query::offset()` now throw `QueryException` for negative values, and an offset now requires a limit
 - **Breaking:** JSON keys used by `Query` are now quoted, so numeric keys (such as `column->0`) are treated as object keys
 - **Breaking:** `Query` joins are now added in the order they are defined
-- **Breaking:** `Query::aggregate()` no longer uses `ORDER BY`, returns the value as provided by the database (`int|float|string|null`) instead of a rounded float, and no longer has a `$decimals` parameter. It throws `QueryException` for an invalid aggregate, `*` with an aggregate other than `COUNT`, or a query with a `GROUP BY` clause
+- **Breaking:** `Query::aggregate()` no longer uses `ORDER BY`, returns the value as provided by the database (`int|float|string|null`) instead of a rounded float, and no longer has a `$decimals` parameter. It throws `QueryException` for an invalid aggregate, `*` with an aggregate other than `COUNT`, or a query with a `GROUP BY` clause or `distinct()`
 - **Breaking:** `MySql` adapter now uses `utf8mb4`, disables emulated prepared statements and multiple statements per query, enables `Pdo\Mysql::ATTR_FOUND_ROWS`, defaults to `PDO::FETCH_ASSOC`, rejects `;` in DSN values, and validates the type of each configuration value
 - **Breaking:** `UnableToConnectException` now has a generic message; the original exception is available using `getPrevious()`
-- `Db::getLastQuery()` accepts `bool $include_parameters = false` to return the last query with properly quoted parameters inserted, for debugging only. Parameters are quoted using the connection the query was executed on
+- `Db::toSql()` accepts `bool $include_parameters = false` to return the last query with properly quoted parameters inserted, for debugging only. Parameters are quoted using the connection the query was executed on, and placeholders within quoted strings and identifiers are not replaced
 - Named parameters can now be given with or without a leading `:`
 - Exception messages which include identifiers or values are now shortened, with characters which could be used for markup replaced
 - `Query::select()` with no columns now selects all columns
@@ -93,7 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `Db::getQueryTime()` returning a formatted string
 - Fixed `Query` qualifying aliases with the table name in `groupBy` and `orderBy`
 - Fixed `Query` generating invalid SQL for empty or unended groups, negative limits and offsets, and an offset without a limit
-- Fixed `Db::getLastQuery()` quoting parameters using the current connection instead of the one the query was executed on
+- Fixed `Db::toSql()` (formerly `getLastQuery()`) quoting parameters using the current connection instead of the one the query was executed on
+- Fixed `Query::aggregate()` returning a result (such as a count of `1`) when no table was specified
+- Fixed `Query` replacing the value of a selected JSON column when one of its keys was also selected
+- Fixed `Db` throwing `PDOException` instead of `QueryException`, and not releasing the statement, when an error occurred while fetching a result
 
 ## [5.4.5] - 2026.07.17
 

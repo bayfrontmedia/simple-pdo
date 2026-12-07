@@ -11,7 +11,7 @@ use PDO;
 use PDOStatement;
 use Stringable;
 
-class Query
+final class Query
 {
 
     public const string VALUE_TRUE = 'true';
@@ -23,7 +23,7 @@ class Query
 
     private const string JSON_KEY_PATTERN = '/^[A-Za-z0-9_]+\z/';
 
-    protected PDO $pdo;
+    private PDO $pdo;
 
     /** @var (Closure(float): void)|null */
     private ?Closure $on_execute;
@@ -53,7 +53,10 @@ class Query
     /** @var list<mixed> */
     private array $where_params = [];
 
-    /** @var array<string, array{string, non-empty-list<string>}> Result label => [column, JSON keys] used to nest the value */
+    /** @var array<string, array{string, non-empty-list<string>}> Query label => [qualified column, JSON keys] of each selected JSON key */
+    private array $json_selections = [];
+
+    /** @var array<string, array{string, non-empty-list<string>, string}> Query label => [result column, JSON keys, result label] used to nest the value */
     private array $json_columns = [];
 
     /** @var array<string, true> Aliases defined in select(), which can be used by groupBy() and orderBy() */
@@ -96,6 +99,7 @@ class Query
         $this->offset = null;
         $this->join_params = [];
         $this->where_params = [];
+        $this->json_selections = [];
         $this->json_columns = [];
         $this->aliases = [];
         return $this;
@@ -119,6 +123,7 @@ class Query
 
     /**
      * Define the table to query.
+     * A table is required, and a QueryException is thrown when executing a query without one.
      *
      * An alias can be used with the format of "table alias" or "table AS alias".
      *
@@ -375,6 +380,8 @@ class Query
      * If the column type is JSON, keys from within the JSON string can be selected with the format of COLUMN->KEY.
      * The field will be returned as a multidimensional array.
      * JSON fields which do not exist are returned with a value of null.
+     * If the whole JSON column is also selected, its value is kept, and each key is returned with the label COLUMN->KEY.
+     * If JSON columns of different tables have the same name, keys are returned under the table and column name, such as vendors.meta.
      *
      * Aliases can be used with the format of "column alias" or "column AS alias".
      * Aliases can then be used with groupBy() and orderBy(), but not where(), as MySQL does not allow it.
@@ -393,6 +400,8 @@ class Query
             $columns = [$columns];
         }
 
+        $json_selected = false;
+
         foreach ($columns as $column) {
 
             if ($column instanceof Raw) {
@@ -410,13 +419,16 @@ class Query
 
                 if ($alias === null) {
 
-                    $segments = explode('.', $json_column);
-                    $column = end($segments);
-                    $label = $column . '->' . $path;
+                    // The label includes the table, so it is unique even when columns of different tables have the same name
 
-                    $this->json_columns[$label] = [$column, explode('->', $path)];
+                    $qualified = str_contains($json_column, '.') || $this->table === '' ? $json_column : $this->table . '.' . $json_column;
+                    $label = $qualified . '->' . $path;
+
+                    $this->json_selections[$label] = [$qualified, explode('->', $path)];
 
                     $sql .= ' AS `' . $label . '`'; // Segments have been validated
+
+                    $json_selected = true;
 
                 }
 
@@ -435,7 +447,43 @@ class Query
 
         }
 
+        if ($json_selected) {
+            $this->resolveJsonColumns();
+        }
+
         return $this;
+
+    }
+
+    /**
+     * Resolve the result column of each selected JSON key.
+     *
+     * Keys are nested under the column name, or under the table and column name (such as vendors.meta)
+     * when JSON columns of different tables with the same name are selected.
+     *
+     * @return void
+     */
+    private function resolveJsonColumns(): void
+    {
+
+        $tables = []; // Column name => qualified columns
+
+        foreach ($this->json_selections as [$qualified]) {
+            $segments = explode('.', $qualified);
+            $tables[end($segments)][$qualified] = true;
+        }
+
+        $this->json_columns = [];
+
+        foreach ($this->json_selections as $label => [$qualified, $keys]) {
+
+            $segments = explode('.', $qualified);
+            $name = end($segments);
+            $column = count($tables[$name]) > 1 ? $qualified : $name;
+
+            $this->json_columns[$label] = [$column, $keys, $column . '->' . implode('->', $keys)];
+
+        }
 
     }
 
@@ -985,7 +1033,13 @@ class Query
      */
     private function buildConditions(): string
     {
+
+        if ($this->from === '') {
+            throw new QueryException('Unable to build query: no table specified');
+        }
+
         return $this->from . implode('', $this->joins) . $this->buildWhere();
+
     }
 
     /**
@@ -1015,6 +1069,7 @@ class Query
      * Returns the query as currently built, optionally with its parameters inserted.
      *
      * Including parameters is for debugging purposes only, and the result should never be executed.
+     * Placeholders within quoted strings and identifiers (such as '12:30') are not replaced.
      *
      * @param bool $include_parameters Insert parameters into the query
      * @return string
@@ -1056,13 +1111,16 @@ class Query
     /**
      * Nest the selected JSON keys of a row.
      *
+     * If the whole JSON column was also selected, the key is kept under its own label (COLUMN->KEY),
+     * so the column's value is not replaced.
+     *
      * @param array<mixed> $row
      * @return array<mixed>
      */
     private function formatRow(array $row): array
     {
 
-        foreach ($this->json_columns as $label => [$column, $keys]) {
+        foreach ($this->json_columns as $label => [$column, $keys, $result_label]) {
 
             if (!array_key_exists($label, $row)) {
                 continue;
@@ -1071,6 +1129,11 @@ class Query
             $value = $row[$label];
 
             unset($row[$label]);
+
+            if (array_key_exists($column, $row) && !is_array($row[$column])) { // The whole JSON column was selected
+                $row[$result_label] = $value;
+                continue;
+            }
 
             // A reference is used to create and set each level in place, which is faster than copying arrays
 
@@ -1189,7 +1252,8 @@ class Query
      * The aggregate can be an Aggregate enum, or its string value.
      *
      * The query's ORDER BY, LIMIT and OFFSET clauses are not used,
-     * and a QueryException is thrown if the query has a GROUP BY clause.
+     * and a QueryException is thrown if the query has a GROUP BY clause or uses distinct().
+     * To aggregate distinct values, use AVG_DISTINCT, COUNT_DISTINCT or SUM_DISTINCT.
      *
      * The value is returned as provided by the database, so no precision is lost.
      * MySQL returns COUNT as an integer, and SUM and AVG of exact values (such as DECIMAL or INT columns) as a string.
@@ -1210,6 +1274,10 @@ class Query
 
         if ($this->group_by !== '') {
             throw new QueryException('Unable to build query: aggregate cannot be used with groupBy');
+        }
+
+        if ($this->distinct) {
+            throw new QueryException('Unable to build query: aggregate cannot be used with distinct (use a DISTINCT aggregate instead)');
         }
 
         if ($column === '*' && $aggregate !== Aggregate::COUNT) {

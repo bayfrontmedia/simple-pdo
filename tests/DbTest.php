@@ -162,6 +162,11 @@ final class DbTest extends TestCase
 
         $db = $this->getDb();
 
+        $this->assertSame(1, $db->insert('items', ['id' => 3, 'name' => 'c']));
+        $this->assertSame(3, $db->query('UPDATE items SET qty = ?', [0]));
+        $this->assertSame(0, $db->query('SELECT * FROM items'));
+        $this->assertTrue($db->delete('items', ['id' => 3]));
+
         $this->assertTrue($db->update('items', ['qty' => 10, 'note' => null], ['id' => 1]));
         $this->assertFalse($db->update('items', ['qty' => 10], ['id' => 99]));
         $this->assertSame(10, $db->single('SELECT qty FROM items WHERE id = 1'));
@@ -185,7 +190,7 @@ final class DbTest extends TestCase
             $db->insert('items', ['id' => 1, 'name' => 'z']);
             $this->fail('Expected QueryException');
         } catch (QueryException) {
-            $this->assertSame('INSERT INTO `items` (`id`, `name`) VALUES (?, ?)', $db->getLastQuery());
+            $this->assertSame('INSERT INTO `items` (`id`, `name`) VALUES (?, ?)', $db->toSql());
         }
 
         // The upsert syntax is MySQL-only (see MySqlTest)
@@ -197,7 +202,7 @@ final class DbTest extends TestCase
 
         $this->assertSame(
             'INSERT INTO `items` (`id`, `name`) VALUES (?, ?) AS `new_row` ON DUPLICATE KEY UPDATE `id` = `new_row`.`id`, `name` = `new_row`.`name`',
-            $db->getLastQuery()
+            $db->toSql()
         );
 
     }
@@ -268,13 +273,13 @@ final class DbTest extends TestCase
 
         $db->select('SELECT * FROM items WHERE name = ? AND note IS ?', ["it's", null]);
 
-        $this->assertSame('SELECT * FROM items WHERE name = ? AND note IS ?', $db->getLastQuery());
-        $this->assertSame("SELECT * FROM items WHERE name = 'it''s' AND note IS NULL", $db->getLastQuery(true));
-        $this->assertSame(["it's", null], $db->getLastParameters());
+        $this->assertSame('SELECT * FROM items WHERE name = ? AND note IS ?', $db->toSql());
+        $this->assertSame("SELECT * FROM items WHERE name = 'it''s' AND note IS NULL", $db->toSql(true));
+        $this->assertSame(["it's", null], $db->getParameters());
 
         $db->select('SELECT * FROM items WHERE id = :id OR qty = :id2', [':id' => 1, 'id2' => '$1']);
 
-        $this->assertSame("SELECT * FROM items WHERE id = 1 OR qty = '$1'", $db->getLastQuery(true));
+        $this->assertSame("SELECT * FROM items WHERE id = 1 OR qty = '$1'", $db->toSql(true));
 
         $db->insert('items', ['id' => 3, 'name' => 'c']);
 
@@ -283,7 +288,7 @@ final class DbTest extends TestCase
 
     }
 
-    public function testLastQueryUsesItsOwnConnection(): void
+    public function testToSqlUsesTheLastQueryConnection(): void
     {
 
         $db = $this->getDb();
@@ -295,7 +300,52 @@ final class DbTest extends TestCase
         $db->select('SELECT * FROM items WHERE name = ?', ['a']);
         $db->useConnection('other');
 
-        $this->assertSame("SELECT * FROM items WHERE name = 'a'", $db->getLastQuery(true));
+        $this->assertSame("SELECT * FROM items WHERE name = 'a'", $db->toSql(true));
+
+    }
+
+    public function testToSqlSkipsQuotedText(): void
+    {
+
+        $db = $this->getDb();
+
+        $db->select("SELECT ':id' AS label, '12:30' AS time, name AS `a:id` FROM items WHERE id = :id", ['id' => 1]);
+
+        $this->assertSame("SELECT ':id' AS label, '12:30' AS time, name AS `a:id` FROM items WHERE id = 1", $db->toSql(true));
+
+    }
+
+    public function testLastInsertIdUsesTheLastQueryConnection(): void
+    {
+
+        $db = $this->getDb();
+        $other = $this->createStub(PDO::class);
+        $other->method('lastInsertId')->willReturn('wrong');
+
+        $db->addConnection($other, 'other');
+
+        $db->insert('items', ['id' => 5, 'name' => 'e']);
+        $db->useConnection('other');
+
+        $this->assertSame('5', $db->lastInsertId());
+
+    }
+
+    public function testFetchErrorsAreWrapped(): void
+    {
+
+        $pdo = $this->getPdo();
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [FailingFetchStatement::class]);
+
+        $db = new Db($pdo);
+
+        try {
+            $db->select('SELECT * FROM items');
+            $this->fail('Expected QueryException');
+        } catch (QueryException $e) {
+            $this->assertInstanceOf(PDOException::class, $e->getPrevious());
+            $this->assertStringNotContainsString('Fetch failed', $e->getMessage());
+        }
 
     }
 

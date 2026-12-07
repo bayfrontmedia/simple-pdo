@@ -212,11 +212,22 @@ class Db
 
         $stmt = Executor::execute($this->getCurrentConnection(), $query, $params, $this->recorder($this->current_db_name));
 
-        $result = $fetch === null ? true : $fetch($stmt);
+        try {
 
-        $this->row_count = $stmt->rowCount();
+            $result = $fetch === null ? true : $fetch($stmt);
 
-        $stmt->closeCursor();
+            $this->row_count = $stmt->rowCount();
+
+        } catch (PDOException $e) {
+
+            // The message is not exposed, as it may contain parts of the query or its values
+            throw new QueryException('Unable to execute query (SQLSTATE ' . $e->getCode() . ')', 0, $e);
+
+        } finally {
+
+            $stmt->closeCursor();
+
+        }
 
         return $result;
 
@@ -304,15 +315,18 @@ class Db
     /**
      * Execute a query.
      *
+     * Returns the number of rows affected by the query.
+     * When using the MySql adapter, rows matched by an UPDATE are included even if their values did not change.
+     *
      * @param string $query
      * @param array<mixed> $params
-     * @return bool
+     * @return int
      * @throws QueryException
      */
-    public function query(string $query, array $params = []): bool
+    public function query(string $query, array $params = []): int
     {
         $this->run($query, $params);
-        return true;
+        return $this->row_count;
     }
 
     /**
@@ -384,15 +398,19 @@ class Db
      *
      * When $overwrite is true, the values of an existing row with the same primary or unique key are updated instead.
      *
+     * Returns the number of affected rows, as reported by MySQL:
+     * 1 when a row is inserted, and when $overwrite is true,
+     * 2 when an existing row is updated (or 1 when its values did not change, when using the MySql adapter).
+     *
      * Table and column names must be valid identifiers.
      *
      * @param string $table
      * @param array<mixed> $values Column => value
      * @param bool $overwrite Overwrite preexisting values if they exist
-     * @return bool
+     * @return int
      * @throws QueryException
      */
-    public function insert(string $table, array $values, bool $overwrite = false): bool
+    public function insert(string $table, array $values, bool $overwrite = false): int
     {
 
         if (empty($values)) {
@@ -702,14 +720,17 @@ class Db
      */
 
     /**
-     * Returns last query, optionally with its parameters inserted.
+     * Returns the last query executed by this instance, optionally with its parameters inserted.
+     *
+     * Queries executed by query builders created with table() are not included; use their own toSql() method.
      *
      * Including parameters is for debugging purposes only, and the result should never be executed.
+     * Placeholders within quoted strings and identifiers (such as '12:30') are not replaced.
      *
      * @param bool $include_parameters Insert parameters into the query
      * @return string
      */
-    public function getLastQuery(bool $include_parameters = false): string
+    public function toSql(bool $include_parameters = false): string
     {
 
         if ($include_parameters) {
@@ -721,11 +742,11 @@ class Db
     }
 
     /**
-     * Returns last query parameters.
+     * Returns the parameters of the last query executed by this instance.
      *
      * @return array<mixed>
      */
-    public function getLastParameters(): array
+    public function getParameters(): array
     {
         return $this->parameters;
     }
@@ -741,13 +762,13 @@ class Db
     }
 
     /**
-     * Returns the ID of the last inserted row.
+     * Returns the ID of the last inserted row, using the connection the last query was executed on.
      *
      * @return string
      */
     public function lastInsertId(): string
     {
-        return (string)$this->getCurrentConnection()->lastInsertId();
+        return (string)$this->db_connections[$this->last_db_name]->lastInsertId();
     }
 
     /**

@@ -7,6 +7,6 @@ parameters:
 
 services:
     -
-        class: Bayfront\SimplePdo\PHPStan\FetchAllReturnTypeExtension
+        class: Bayfront\SimplePdo\PHPStan\PdoStatementReturnTypeExtension
         tags:
             - phpstan.broker.dynamicMethodReturnTypeExtension

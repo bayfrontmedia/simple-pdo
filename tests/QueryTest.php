@@ -435,7 +435,7 @@ final class QueryTest extends TestCase
             ->where('meta->color->name', Operator::EQUALS, 'yellow');
 
         $this->assertSame(
-            "SELECT `items`.`id`, `items`.`meta`->>'$.\"size\"' AS `meta->size` FROM `items` WHERE `items`.`meta`->>'$.\"color\".\"name\"' = ?",
+            "SELECT `items`.`id`, `items`.`meta`->>'$.\"size\"' AS `items.meta->size` FROM `items` WHERE `items`.`meta`->>'$.\"color\".\"name\"' = ?",
             $query->toSql()
         );
         $this->assertSame([['id' => 2, 'meta' => ['size' => null]]], $query->get());
@@ -447,6 +447,32 @@ final class QueryTest extends TestCase
             ->row();
 
         $this->assertEquals(['size' => 3], $row);
+
+        // When the whole JSON column is also selected, its value is kept and the key keeps its label
+
+        $row = $this->getQuery()->table('items')
+            ->select(['meta', 'meta->size'])
+            ->where('id', Operator::EQUALS, 1)
+            ->row();
+
+        $this->assertEquals(['meta' => '{"color":{"name":"red"},"size":3,"0":"zero"}', 'meta->size' => 3], $row);
+
+        $row = $this->getQuery()->table('items')
+            ->select(['meta', 'meta->size'])
+            ->where('id', Operator::EQUALS, 3)
+            ->row();
+
+        $this->assertSame(['meta' => null, 'meta->size' => null], $row);
+
+        // JSON columns of different tables with the same name are returned under the table and column name
+
+        $query = $this->getQuery()->table('items i')
+            ->innerJoin('items j', 'i.id', 'j.id')
+            ->select(['i.id', 'meta->size'])
+            ->select('j.meta->color->name')
+            ->where('i.id', Operator::EQUALS, 1);
+
+        $this->assertEquals([['id' => 1, 'i.meta' => ['size' => 3], 'j.meta' => ['color' => ['name' => 'red']]]], $query->get());
 
         $this->assertAllThrow([
             fn() => $this->getQuery()->table('items')->select('meta->a-b'),
@@ -472,6 +498,7 @@ final class QueryTest extends TestCase
             fn() => $this->getQuery()->table('items')->aggregate(Aggregate::SUM),
             fn() => $this->getQuery()->table('items')->aggregate(Aggregate::COUNT_DISTINCT),
             fn() => $this->getQuery()->table('items')->groupBy(['name'])->aggregate(Aggregate::COUNT),
+            fn() => $this->getQuery()->table('items')->distinct()->aggregate(Aggregate::COUNT, 'name'),
         ]);
 
     }
@@ -486,6 +513,30 @@ final class QueryTest extends TestCase
         $this->assertSame(['apple', 'Banana', '50%_off!'], array_column(iterator_to_array($query->cursor(), false), 'name'));
 
         $this->assertFalse($query->where('name', Operator::EQUALS, 'none')->row());
+
+    }
+
+    public function testToSqlSkipsQuotedText(): void
+    {
+
+        $query = $this->getQuery()->table('items')
+            ->select(Query::raw("'a?b', 'it''s ?', \"c?\""))
+            ->where('id', Operator::EQUALS, 1);
+
+        $this->assertSame("SELECT 'a?b', 'it''s ?', \"c?\" FROM `items` WHERE `items`.`id` = 1", $query->toSql(true));
+
+    }
+
+    public function testTableIsRequired(): void
+    {
+
+        $this->assertAllThrow([
+            fn() => $this->getQuery()->toSql(),
+            fn() => $this->getQuery()->get(),
+            fn() => $this->getQuery()->select('id')->row(),
+            fn() => $this->getQuery()->aggregate(Aggregate::COUNT),
+            fn() => $this->getQuery()->table('items')->reset()->single(),
+        ]);
 
     }
 
@@ -533,7 +584,7 @@ final class QueryTest extends TestCase
         $query->reset();
 
         $this->assertSame([], $query->getParameters());
-        $this->assertSame('SELECT *', $query->toSql());
+        $this->assertSame('SELECT * FROM `items`', $query->table('items')->toSql());
 
     }
 

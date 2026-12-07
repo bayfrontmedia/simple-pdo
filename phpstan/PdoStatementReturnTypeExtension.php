@@ -11,21 +11,24 @@ use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\MethodReflection;
 use PHPStan\Type\Accessory\AccessoryArrayListType;
 use PHPStan\Type\ArrayType;
+use PHPStan\Type\ConstantTypeHelper;
 use PHPStan\Type\DynamicMethodReturnTypeExtension;
+use PHPStan\Type\FloatType;
 use PHPStan\Type\IntegerType;
 use PHPStan\Type\MixedType;
+use PHPStan\Type\NullType;
 use PHPStan\Type\StringType;
 use PHPStan\Type\Type;
 use PHPStan\Type\TypeCombinator;
 
 /**
- * Narrows the return type of PDOStatement::fetchAll() for PHPStan.
+ * Corrects the return types of PDOStatement methods for PHPStan.
  *
- * With PDO::FETCH_ASSOC, PDO returns a list of rows,
- * each an array keyed by column name.
- * Any other fetch mode keeps the type PHPStan infers.
+ * - fetchAll() with PDO::FETCH_ASSOC returns a list of rows, each an array keyed by column name.
+ *   Any other fetch mode keeps the type PHPStan infers.
+ * - fetchColumn() can return a float, as PDO returns native types as of PHP 8.1.
  */
-final class FetchAllReturnTypeExtension implements DynamicMethodReturnTypeExtension
+final class PdoStatementReturnTypeExtension implements DynamicMethodReturnTypeExtension
 {
 
     public function getClass(): string
@@ -35,11 +38,15 @@ final class FetchAllReturnTypeExtension implements DynamicMethodReturnTypeExtens
 
     public function isMethodSupported(MethodReflection $methodReflection): bool
     {
-        return $methodReflection->getName() === 'fetchAll';
+        return in_array($methodReflection->getName(), ['fetchAll', 'fetchColumn'], true);
     }
 
     public function getTypeFromMethodCall(MethodReflection $methodReflection, MethodCall $methodCall, Scope $scope): ?Type
     {
+
+        if ($methodReflection->getName() === 'fetchColumn') {
+            return TypeCombinator::union(new IntegerType(), new FloatType(), new StringType(), new NullType(), ConstantTypeHelper::getTypeFromValue(false));
+        }
 
         $args = $methodCall->getArgs();
 

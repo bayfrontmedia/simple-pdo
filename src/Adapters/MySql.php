@@ -11,7 +11,7 @@ use PDO;
 use PDOException;
 use Pdo\Mysql as PdoMysql;
 
-class MySql implements AdapterInterface
+final class MySql implements AdapterInterface
 {
 
     private const array REQUIRED_CONFIG_KEYS = [

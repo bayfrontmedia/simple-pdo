@@ -70,8 +70,8 @@ Once an instance is created, you can begin using Simple PDO.
 
 **Query information**
 
-- [getLastQuery](#getlastquery)
-- [getLastParameters](#getlastparameters)
+- [toSql](#tosql)
+- [getParameters](#getparameters)
 - [rowCount](#rowcount)
 - [lastInsertId](#lastinsertid)
 - [getQueryTime](#getquerytime)
@@ -257,6 +257,9 @@ if ($db->connectionExists('backup')) {
 
 Execute a query.
 
+Returns the number of rows affected by the query.
+When using the `MySql` adapter, rows matched by an `UPDATE` are included even if their values did not change.
+
 **Parameters:**
 
 - `$query` (string)
@@ -264,7 +267,7 @@ Execute a query.
 
 **Returns:**
 
-- (bool)
+- (int)
 
 **Throws:**
 
@@ -403,6 +406,10 @@ Inserts a new row.
 
 When `$overwrite` is `true`, the values of an existing row with the same primary or unique key are updated instead.
 
+Returns the number of affected rows, as reported by MySQL:
+`1` when a row is inserted, and when `$overwrite` is `true`,
+`2` when an existing row is updated (or `1` when its values did not change, when using the `MySql` adapter).
+
 Table and column names must be valid identifiers.
 
 **Parameters:**
@@ -413,7 +420,7 @@ Table and column names must be valid identifiers.
 
 **Returns:**
 
-- (bool)
+- (int)
 
 **Throws:**
 
@@ -709,13 +716,16 @@ Checks if a transaction is active.
 
 - (bool)
 
-## getLastQuery
+## toSql
 
 **Description:**
 
-Returns last query, optionally with its parameters inserted.
+Returns the last query executed by this instance, optionally with its parameters inserted.
+
+Queries executed by query builders created with [table](#table) are not included; use their own `toSql()` method.
 
 Including parameters is for debugging purposes only, and the result should never be executed.
+Placeholders within quoted strings and identifiers (such as `'12:30'`) are not replaced.
 
 **Parameters:**
 
@@ -728,14 +738,14 @@ Including parameters is for debugging purposes only, and the result should never
 **Example:**
 
 ```php
-echo $db->getLastQuery(true);
+echo $db->toSql(true);
 ```
 
-## getLastParameters
+## getParameters
 
 **Description:**
 
-Returns last query parameters.
+Returns the parameters of the last query executed by this instance.
 
 **Parameters:**
 
@@ -748,7 +758,7 @@ Returns last query parameters.
 **Example:**
 
 ```php
-print_r($db->getLastParameters());
+print_r($db->getParameters());
 ```
 
 ## rowCount
@@ -775,7 +785,7 @@ echo $db->rowCount();
 
 **Description:**
 
-Returns the ID of the last inserted row.
+Returns the ID of the last inserted row, using the connection the last query was executed on.
 
 **Parameters:**
 

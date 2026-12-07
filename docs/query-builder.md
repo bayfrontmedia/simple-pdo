@@ -235,6 +235,7 @@ $query->table('items')
 **Description:**
 
 Define the table to query.
+A table is required, and a `QueryException` is thrown when executing a query without one.
 
 An alias can be used with the format of `table alias` or `table AS alias`.
 
@@ -370,6 +371,8 @@ Define column(s) to select.
 If the column type is `JSON`, keys from within the JSON string can be selected with the format of `COLUMN->KEY`.
 The field will be returned as a multidimensional array.
 JSON fields which do not exist are returned with a value of `null`.
+If the whole JSON column is also selected, its value is kept, and each key is returned with the label `COLUMN->KEY`.
+If JSON columns of different tables have the same name, keys are returned under the table and column name, such as `vendors.meta`.
 
 Aliases can be used with the format of `column alias` or `column AS alias`.
 Aliases can then be used with [groupBy](#groupby) and [orderBy](#orderby), but not [where](#where), as MySQL does not allow it.
@@ -721,7 +724,8 @@ Available aggregate functions are:
 The aggregate can be an `Aggregate` enum, or its string value.
 
 The query's `ORDER BY`, `LIMIT` and `OFFSET` clauses are not used,
-and a `QueryException` is thrown if the query has a `GROUP BY` clause.
+and a `QueryException` is thrown if the query has a `GROUP BY` clause or uses [distinct](#distinct).
+To aggregate distinct values, use `AVG_DISTINCT`, `COUNT_DISTINCT` or `SUM_DISTINCT`.
 
 The value is returned as provided by the database, so no precision is lost.
 MySQL returns `COUNT` as an integer, and `SUM` and `AVG` of exact values (such as `DECIMAL` or `INT` columns) as a string.
@@ -747,6 +751,7 @@ MySQL returns `COUNT` as an integer, and `SUM` and `AVG` of exact values (such a
 Returns the query as currently built, optionally with its parameters inserted.
 
 Including parameters is for debugging purposes only, and the result should never be executed.
+Placeholders within quoted strings and identifiers (such as `'12:30'`) are not replaced.
 
 **Parameters:**
 

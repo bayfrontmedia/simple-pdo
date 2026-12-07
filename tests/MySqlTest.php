@@ -89,9 +89,11 @@ final class MySqlTest extends TestCase
     public function testInsertOverwrite(): void
     {
 
-        $this->assertTrue($this->db->insert(self::TABLE, ['id' => 1, 'name' => 'apricot', 'qty' => 9], true));
+        $this->assertSame(2, $this->db->insert(self::TABLE, ['id' => 1, 'name' => 'apricot', 'qty' => 9], true)); // Updated
         $this->assertSame(['name' => 'apricot', 'qty' => 9], $this->db->row('SELECT name, qty FROM ' . self::TABLE . ' WHERE id = 1'));
-        $this->assertSame(3, $this->db->count(self::TABLE));
+        $this->assertSame(1, $this->db->insert(self::TABLE, ['id' => 1, 'name' => 'apricot', 'qty' => 9], true)); // Unchanged
+        $this->assertSame(1, $this->db->insert(self::TABLE, ['id' => 4, 'name' => 'date'], true)); // Inserted
+        $this->assertSame(4, $this->db->count(self::TABLE));
 
         $this->expectException(QueryException::class);
         $this->db->insert(self::TABLE, ['id' => 1, 'name' => 'apple']);
@@ -102,6 +104,7 @@ final class MySqlTest extends TestCase
     {
         $this->assertTrue($this->db->update(self::TABLE, ['qty' => 5], ['id' => 1])); // Unchanged
         $this->assertFalse($this->db->update(self::TABLE, ['qty' => 5], ['id' => 99]));
+        $this->assertSame(1, $this->db->query('UPDATE `' . self::TABLE . '` SET qty = 5 WHERE id = 1')); // Unchanged, but matched
     }
 
     public function testMultipleStatementsAreRejected(): void
