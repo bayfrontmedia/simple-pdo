@@ -639,7 +639,8 @@ $order_id = $db->transaction(function (Db $db): string {
 
 Begins a transaction on the current connection.
 
-Once a transaction has begun, all database modifications across multiple queries will be rolled back if cancelled by calling `rollbackTransaction()`.
+Once a transaction has begun, all database modifications across multiple queries will be rolled back if cancelled 
+by calling `rollbackTransaction()`.
 
 The transaction is committed or rolled back on the same connection, even if a different connection is used in the meantime.
 Using [transaction](#transaction) is recommended, as it commits or rolls back automatically.

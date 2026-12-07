@@ -11,6 +11,7 @@ Simple PDO also utilizes prepared statements to protect against SQL injections.
 - [Author](#author)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Tests](#tests)
 - [Documentation](#documentation)
 
 ## License
@@ -32,8 +33,16 @@ This project is open source and available under the [MIT License](LICENSE).
 
 ## Installation
 
-```
+```shell
 composer require bayfrontmedia/simple-pdo
+```
+
+## Tests
+
+```shell
+composer install
+composer test
+composer analyse
 ```
 
 ## Documentation

@@ -1,4 +1,4 @@
-<?php
+<?php /** @noinspection PhpPluralMixedCanBeReplacedWithArrayInspection */
 
 declare(strict_types=1);
 
@@ -381,7 +381,8 @@ final class Query
      * The field will be returned as a multidimensional array.
      * JSON fields which do not exist are returned with a value of null.
      * If the whole JSON column is also selected, its value is kept, and each key is returned with the label COLUMN->KEY.
-     * If JSON columns of different tables have the same name, keys are returned under the table and column name, such as vendors.meta.
+     * If JSON columns of different tables have the same name, keys are returned under the table and column name,
+     * such as vendors.meta.
      *
      * Aliases can be used with the format of "column alias" or "column AS alias".
      * Aliases can then be used with groupBy() and orderBy(), but not where(), as MySQL does not allow it.
@@ -527,7 +528,8 @@ final class Query
     /**
      * Returns the values of an IN condition.
      *
-     * Accepts an array, a single value, or a string of comma-separated values (which are trimmed, with empty values removed).
+     * Accepts an array, a single value, or a string of comma-separated values
+     * (which are trimmed, with empty values removed).
      *
      * @param mixed $value
      * @param string $column Used for exception messages

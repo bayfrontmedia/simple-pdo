@@ -1,4 +1,4 @@
-<?php
+<?php /** @noinspection PhpPluralMixedCanBeReplacedWithArrayInspection */
 
 declare(strict_types=1);
 
@@ -191,18 +191,19 @@ class Db
     }
 
     /**
-     * Prepare and execute a query on the current connection, optionally fetching its result,
+     * Prepare and execute a query on the current connection, fetch its result,
      * and record the query duration even if it fails.
      *
      * The statement is released once the result has been fetched.
      *
+     * @template T
      * @param string $query
      * @param array<mixed> $params
-     * @param (Closure(PDOStatement): mixed)|null $fetch Receives the executed statement and returns the result
-     * @return mixed
+     * @param Closure(PDOStatement): T $fetch Receives the executed statement and returns the result
+     * @return T
      * @throws QueryException
      */
-    private function run(string $query, array $params = [], ?Closure $fetch = null): mixed
+    private function run(string $query, array $params, Closure $fetch): mixed
     {
 
         $this->last_query = $query;
@@ -214,7 +215,7 @@ class Db
 
         try {
 
-            $result = $fetch === null ? true : $fetch($stmt);
+            $result = $fetch($stmt);
 
             $this->row_count = $stmt->rowCount();
 
@@ -325,8 +326,7 @@ class Db
      */
     public function query(string $query, array $params = []): int
     {
-        $this->run($query, $params);
-        return $this->row_count;
+        return $this->run($query, $params, fn(PDOStatement $stmt): int => $stmt->rowCount());
     }
 
     /**
@@ -343,7 +343,6 @@ class Db
 
         $mode = $return_array ? PDO::FETCH_ASSOC : PDO::FETCH_OBJ;
 
-        /** @var array<mixed> */
         return $this->run($query, $params, fn(PDOStatement $stmt): array => $stmt->fetchAll($mode));
 
     }
@@ -477,9 +476,7 @@ class Db
 
         $query = 'UPDATE ' . Identifier::quote($table) . ' SET ' . implode(', ', $set) . $where;
 
-        $this->run($query, [...array_values($values), ...$where_params]);
-
-        return $this->row_count > 0;
+        return $this->query($query, [...array_values($values), ...$where_params]) > 0;
 
     }
 
@@ -507,9 +504,7 @@ class Db
 
         $query = 'DELETE FROM ' . Identifier::quote($table) . $where;
 
-        $this->run($query, $params);
-
-        return $this->row_count > 0;
+        return $this->query($query, $params) > 0;
 
     }
 
@@ -592,7 +587,8 @@ class Db
     /**
      * Execute a callback within a transaction.
      *
-     * The transaction is committed when the callback returns, or rolled back if it throws (and the exception is rethrown).
+     * The transaction is committed when the callback returns, or rolled back if it throws
+     * (and the exception is rethrown).
      * The transaction uses the current connection, which is restored once the callback finishes.
      *
      * @template T

@@ -52,7 +52,8 @@ $query = new Query($pdo, function (float $duration): void {
 
 **When the callback is called**
 
-- Once each time [get](#get), [cursor](#cursor), [row](#row), [single](#single) or [aggregate](#aggregate) executes a query
+- Once each time [get](#get), [cursor](#cursor), [row](#row), [single](#single) or [aggregate](#aggregate) 
+executes a query
 - For [cursor](#cursor), when the query is executed, which is when iteration of the `Generator` begins
 - Even if the query fails, before the `QueryException` is thrown, so failed queries are also recorded
 - Never when a query is only built, such as with [toSql](#tosql) or [getParameters](#getparameters)
@@ -372,10 +373,12 @@ If the column type is `JSON`, keys from within the JSON string can be selected w
 The field will be returned as a multidimensional array.
 JSON fields which do not exist are returned with a value of `null`.
 If the whole JSON column is also selected, its value is kept, and each key is returned with the label `COLUMN->KEY`.
-If JSON columns of different tables have the same name, keys are returned under the table and column name, such as `vendors.meta`.
+If JSON columns of different tables have the same name, keys are returned under the table and column name, 
+such as `vendors.meta`.
 
 Aliases can be used with the format of `column alias` or `column AS alias`.
-Aliases can then be used with [groupBy](#groupby) and [orderBy](#orderby), but not [where](#where), as MySQL does not allow it.
+Aliases can then be used with [groupBy](#groupby) and [orderBy](#orderby), but not [where](#where), 
+as MySQL does not allow it.
 
 `*` or `table.*` can be used to select all columns.
 If no columns are selected, all columns will be returned.
@@ -435,13 +438,16 @@ The `VALUE_*` constants can be used for this purpose.
 
 The `eq` and `!eq` operators with a `null` value will check for `IS NULL` and `IS NOT NULL`.
 
-Wildcard characters (`%` and `_`) within a value used with the starts with, ends with and has operators are matched literally.
+Wildcard characters (`%` and `_`) within a value used with the starts with, 
+ends with and has operators are matched literally.
 
 The starts with, ends with and has operators compare binary values, so they are case-sensitive.
 The case-insensitive versions (`isw`, `iew` and `ihas`) use the collation of the column,
-so they are only case-insensitive when the column uses a case-insensitive collation (such as `utf8mb4_0900_ai_ci`, the MySQL default).
+so they are only case-insensitive when the column uses a case-insensitive collation (such as `utf8mb4_0900_ai_ci`, 
+the MySQL default).
 
-> **NOTE:** These operators cannot use an index for case-sensitive matching unless the column already uses a binary collation (such as `utf8mb4_bin`).
+> **NOTE:** These operators cannot use an index for case-sensitive matching unless the column already uses a 
+> binary collation (such as `utf8mb4_bin`).
 
 The column and value can be a raw expression, such as a MySQL function, by using [raw](#raw).
 
@@ -728,8 +734,8 @@ and a `QueryException` is thrown if the query has a `GROUP BY` clause or uses [d
 To aggregate distinct values, use `AVG_DISTINCT`, `COUNT_DISTINCT` or `SUM_DISTINCT`.
 
 The value is returned as provided by the database, so no precision is lost.
-MySQL returns `COUNT` as an integer, and `SUM` and `AVG` of exact values (such as `DECIMAL` or `INT` columns) as a string.
-`null` is returned when there are no values, such as the `SUM` of no rows.
+MySQL returns `COUNT` as an integer, and `SUM` and `AVG` of exact values (such as `DECIMAL` or `INT` columns) 
+as a string. `null` is returned when there are no values, such as the `SUM` of no rows.
 
 **Parameters:**
 
@@ -800,7 +806,8 @@ $results = $query->table('items')
     ->get();
 ```
 
-Select `name`, `color`, `quantity`, `supplier->location` and `supplier->email` as `supplier_email` records from `items` table where `price` is greater than `20.00` and `supplier->name` starts with `a`:
+Select `name`, `color`, `quantity`, `supplier->location` and `supplier->email` as `supplier_email` records from 
+`items` table where `price` is greater than `20.00` and `supplier->name` starts with `a`:
 
 ```php
 use Bayfront\SimplePdo\Operator;
@@ -820,7 +827,8 @@ $results = $query->table('items')
 
 This example represents a column named `supplier` with type of `json`.
 
-Select up to 10 results for `name`, `color`, `quantity` from `items` table where `description` contains the word "fluffy", and the price is less than `50.00`, ordered by `name` descending.
+Select up to 10 results for `name`, `color`, `quantity` from `items` table where `description` 
+contains the word "fluffy", and the price is less than `50.00`, ordered by `name` descending.
 Also, get the total number of rows found for the query.
 
 ```php
