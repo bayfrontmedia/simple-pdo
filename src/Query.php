@@ -53,7 +53,7 @@ class Query
     /** @var list<mixed> */
     private array $where_params = [];
 
-    /** @var array<string, non-empty-list<string>> Result label => keys used to nest the value */
+    /** @var array<string, array{string, non-empty-list<string>}> Result label => [column, JSON keys] used to nest the value */
     private array $json_columns = [];
 
     /** @var array<string, true> Aliases defined in select(), which can be used by groupBy() and orderBy() */
@@ -411,9 +411,10 @@ class Query
                 if ($alias === null) {
 
                     $segments = explode('.', $json_column);
-                    $label = end($segments) . '->' . $path;
+                    $column = end($segments);
+                    $label = $column . '->' . $path;
 
-                    $this->json_columns[$label] = explode('->', $label);
+                    $this->json_columns[$label] = [$column, explode('->', $path)];
 
                     $sql .= ' AS `' . $label . '`'; // Segments have been validated
 
@@ -1053,30 +1054,6 @@ class Query
     }
 
     /**
-     * Set a value in a nested array, creating each level as needed.
-     *
-     * @param array<mixed> $array
-     * @param non-empty-list<string> $keys
-     * @param mixed $value
-     * @return array<mixed>
-     */
-    private static function nest(array $array, array $keys, mixed $value): array
-    {
-
-        $key = array_shift($keys);
-
-        if (empty($keys)) {
-            $array[$key] = $value;
-            return $array;
-        }
-
-        $array[$key] = self::nest(isset($array[$key]) && is_array($array[$key]) ? $array[$key] : [], $keys, $value);
-
-        return $array;
-
-    }
-
-    /**
      * Nest the selected JSON keys of a row.
      *
      * @param array<mixed> $row
@@ -1085,7 +1062,7 @@ class Query
     private function formatRow(array $row): array
     {
 
-        foreach ($this->json_columns as $label => $keys) {
+        foreach ($this->json_columns as $label => [$column, $keys]) {
 
             if (!array_key_exists($label, $row)) {
                 continue;
@@ -1095,7 +1072,27 @@ class Query
 
             unset($row[$label]);
 
-            $row = self::nest($row, $keys, $value);
+            // A reference is used to create and set each level in place, which is faster than copying arrays
+
+            $tree = isset($row[$column]) && is_array($row[$column]) ? $row[$column] : [];
+
+            $ref = &$tree;
+
+            foreach ($keys as $key) {
+
+                if (!isset($ref[$key]) || !is_array($ref[$key])) {
+                    $ref[$key] = [];
+                }
+
+                $ref = &$ref[$key];
+
+            }
+
+            $ref = $value;
+
+            unset($ref);
+
+            $row[$column] = $tree;
 
         }
 
@@ -1112,18 +1109,14 @@ class Query
     public function get(): array
     {
 
-        $rows = [];
-        $format = !empty($this->json_columns);
+        $rows = $this->execute($this->build())->fetchAll(PDO::FETCH_ASSOC);
 
-        foreach ($this->execute($this->build())->fetchAll(PDO::FETCH_ASSOC) as $row) {
-
-            if (is_array($row)) {
-                $rows[] = $format ? $this->formatRow($row) : $row;
-            }
-
+        if (empty($this->json_columns)) {
+            return $rows;
         }
 
-        return $rows;
+        // Mapping is done natively, which is faster than looping through each row
+        return array_map($this->formatRow(...), $rows);
 
     }
 

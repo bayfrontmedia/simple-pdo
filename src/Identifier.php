@@ -14,6 +14,12 @@ final class Identifier
 
     private const string SEGMENT_PATTERN = '/^[A-Za-z_][A-Za-z0-9_$]*\z/';
 
+    // One or more segments separated by "."
+    private const string IDENTIFIER_PATTERN = '/^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)*\z/';
+
+    // The same, or with "*" in place of the last segment
+    private const string WILDCARD_PATTERN = '/^(?:[A-Za-z_][A-Za-z0-9_$]*\.)*(?:[A-Za-z_][A-Za-z0-9_$]*|\*)\z/';
+
     private const int DESCRIBE_LENGTH = 64;
 
     /**
@@ -52,27 +58,21 @@ final class Identifier
     public static function quote(string $identifier, bool $allow_wildcard = false): string
     {
 
-        $segments = explode('.', $identifier);
-        $last = count($segments) - 1;
+        // A single regex validates every segment, as it is faster than validating each segment separately
 
-        $quoted = [];
-
-        foreach ($segments as $i => $segment) {
-
-            if ($allow_wildcard && $segment === '*' && $i === $last) {
-                $quoted[] = '*';
-                continue;
-            }
-
-            if (!preg_match(self::SEGMENT_PATTERN, $segment)) {
-                throw new QueryException('Unable to build query: invalid identifier (' . self::describe($identifier) . ')');
-            }
-
-            $quoted[] = '`' . $segment . '`';
-
+        if (!preg_match($allow_wildcard ? self::WILDCARD_PATTERN : self::IDENTIFIER_PATTERN, $identifier)) {
+            throw new QueryException('Unable to build query: invalid identifier (' . self::describe($identifier) . ')');
         }
 
-        return implode('.', $quoted);
+        if ($identifier === '*') {
+            return '*';
+        }
+
+        if (str_ends_with($identifier, '.*')) {
+            return '`' . str_replace('.', '`.`', substr($identifier, 0, -2)) . '`.*';
+        }
+
+        return '`' . str_replace('.', '`.`', $identifier) . '`';
 
     }
 

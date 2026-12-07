@@ -41,11 +41,29 @@ final class Executor
 
             $stmt = $pdo->prepare($query);
 
+            /*
+             * Types are checked inline, as calling a method for each parameter is significantly slower.
+             * Strings are checked first, as they are the most common.
+             * Booleans are bound as integers, as MySQL has no boolean type.
+             */
+
             foreach ($params as $key => $value) {
 
-                [$value, $type] = self::normalize($key, $value);
+                $placeholder = is_int($key) ? $key + 1 : ':' . ltrim($key, ':');
 
-                $stmt->bindValue(is_int($key) ? $key + 1 : ':' . ltrim($key, ':'), $value, $type);
+                if (is_string($value)) {
+                    $stmt->bindValue($placeholder, $value);
+                } else if (is_int($value)) {
+                    $stmt->bindValue($placeholder, $value, PDO::PARAM_INT);
+                } else if ($value === null) {
+                    $stmt->bindValue($placeholder, null, PDO::PARAM_NULL);
+                } else if (is_bool($value)) {
+                    $stmt->bindValue($placeholder, (int)$value, PDO::PARAM_INT);
+                } else if (is_float($value) || $value instanceof Stringable) {
+                    $stmt->bindValue($placeholder, (string)$value);
+                } else {
+                    throw new QueryException('Unable to execute query: invalid value for parameter (' . Identifier::describe((string)$key) . ')');
+                }
 
             }
 
@@ -65,29 +83,6 @@ final class Executor
             }
 
         }
-
-    }
-
-    /**
-     * Returns a value to be bound, and its PDO parameter type.
-     *
-     * Booleans are bound as integers, as MySQL has no boolean type.
-     *
-     * @param int|string $key
-     * @param mixed $value
-     * @return array{int|string|null, int}
-     * @throws QueryException
-     */
-    private static function normalize(int|string $key, mixed $value): array
-    {
-
-        return match (true) {
-            $value === null => [null, PDO::PARAM_NULL],
-            is_bool($value) => [(int)$value, PDO::PARAM_INT],
-            is_int($value) => [$value, PDO::PARAM_INT],
-            is_float($value), is_string($value), $value instanceof Stringable => [(string)$value, PDO::PARAM_STR],
-            default => throw new QueryException('Unable to execute query: invalid value for parameter (' . Identifier::describe((string)$key) . ')')
-        };
 
     }
 

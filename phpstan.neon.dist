@@ -3,3 +3,10 @@ parameters:
     paths:
         - src
         - tests
+        - phpstan
+
+services:
+    -
+        class: Bayfront\SimplePdo\PHPStan\FetchAllReturnTypeExtension
+        tags:
+            - phpstan.broker.dynamicMethodReturnTypeExtension

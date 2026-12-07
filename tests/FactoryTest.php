@@ -111,7 +111,11 @@ final class FactoryTest extends TestCase
 
         $this->assertSame('`a`', Identifier::quote('a'));
         $this->assertSame('`a`.`b_1$`', Identifier::quote('a.b_1$'));
+        $this->assertSame('`a`.`b`.`c`', Identifier::quote('a.b.c'));
         $this->assertSame('`a`.*', Identifier::quote('a.*', true));
+        $this->assertSame('`a`.`b`.*', Identifier::quote('a.b.*', true));
+        $this->assertSame('*', Identifier::quote('*', true));
+        $this->assertSame('`a`', Identifier::quote('a', true));
         $this->assertSame('`a` AS `b`', Identifier::quoteWithAlias('a as b'));
         $this->assertSame('`a`', Identifier::quoteWithAlias(' a '));
 
@@ -120,6 +124,17 @@ final class FactoryTest extends TestCase
             try {
                 Identifier::quote($invalid);
                 $this->fail('Expected QueryException for: ' . $invalid);
+            } catch (QueryException) {
+                $this->addToAssertionCount(1);
+            }
+
+        }
+
+        foreach (['', '*.a', 'a.*.b', '**', 'a.**', '.*', 'a.*.', "a.*\n", 'a..b'] as $invalid) {
+
+            try {
+                Identifier::quote($invalid, true);
+                $this->fail('Expected QueryException for wildcard: ' . $invalid);
             } catch (QueryException) {
                 $this->addToAssertionCount(1);
             }

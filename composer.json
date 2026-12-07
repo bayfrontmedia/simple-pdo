@@ -42,6 +42,7 @@
   },
   "autoload-dev": {
     "psr-4": {
+      "Bayfront\\SimplePdo\\PHPStan\\": "phpstan/",
       "Bayfront\\SimplePdo\\Tests\\": "tests/"
     }
   },
