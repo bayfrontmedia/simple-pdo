@@ -15,6 +15,9 @@ use PHPUnit\Framework\TestCase;
  * SIMPLE_PDO_MYSQL_USER and SIMPLE_PDO_MYSQL_PASSWORD.
  *
  * The database must be safe to use for testing, as a table named "simple_pdo_test" is created and dropped.
+ *
+ * assertEquals is used where integers are returned from the database, as PHP 8.0 returns them as strings
+ * when using emulated prepared statements.
  */
 final class MySqlTest extends TestCase
 {
@@ -92,14 +95,14 @@ final class MySqlTest extends TestCase
 
         $query = $this->db()->table(self::TABLE);
 
-        $this->assertSame([['id' => 1]], $query->select('id')->where('name', 'sw', 'App')->get());
+        $this->assertEquals([['id' => 1]], $query->select('id')->where('name', 'sw', 'App')->get());
         $this->assertSame([], $query->reset()->table(self::TABLE)->select('id')->where('name', 'sw', 'app')->get());
-        $this->assertSame([['id' => 1]], $query->reset()->table(self::TABLE)->select('id')->where('name', 'isw', 'app')->get());
+        $this->assertEquals([['id' => 1]], $query->reset()->table(self::TABLE)->select('id')->where('name', 'isw', 'app')->get());
 
-        $this->assertSame([['id' => 1, 'meta' => ['color' => 'red', 'size' => ['w' => '2']]]],
+        $this->assertEquals([['id' => 1, 'meta' => ['color' => 'red', 'size' => ['w' => '2']]]],
             $query->reset()->table(self::TABLE)->select(['id', 'meta->color', 'meta->size->w'])->where('meta->color', 'eq', 'red')->get());
 
-        $this->assertSame([1, 2], array_column($query->reset()->table(self::TABLE)->select('id')->where('meta->color', '!null', true)->orderBy(['id'])->get(), 'id'));
+        $this->assertEquals([1, 2], array_column($query->reset()->table(self::TABLE)->select('id')->where('meta->color', '!null', true)->orderBy(['id'])->get(), 'id'));
 
         $this->assertSame(3.0, $query->reset()->table(self::TABLE)->aggregate(Query::AGGREGATE_COUNT));
 
@@ -118,9 +121,16 @@ final class MySqlTest extends TestCase
 
         $this->assertSame(0.0, $query->reset()->table(self::TABLE)->where('name', 'eq', "LOWER('a') OR 1=1 -- ")->aggregate(Query::AGGREGATE_COUNT));
 
-        // Strict mode
+        // Strict mode binds the value as a string (a string column is used, as MySQL rejects 'NOW()' as a DATETIME value)
 
-        $this->assertSame(0.0, $query->reset()->strict()->table(self::TABLE)->where('created_at', 'le', 'NOW()')->aggregate(Query::AGGREGATE_COUNT));
+        $query->reset()->strict()->table(self::TABLE)->where('name', 'eq', 'NOW()');
+
+        $this->assertSame(['NOW()'], $query->getParameters());
+        $this->assertSame(0.0, $query->aggregate(Query::AGGREGATE_COUNT));
+
+        // Strict mode injects a Raw value
+
+        $this->assertSame(3.0, $query->reset()->strict()->table(self::TABLE)->where('created_at', 'le', Query::raw('NOW()'))->aggregate(Query::AGGREGATE_COUNT));
 
     }
 
