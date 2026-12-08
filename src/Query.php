@@ -65,7 +65,7 @@ class Query
 
     private string $table = ''; // Table name (or alias) used to prefix columns
 
-    private array $aliases = []; // Aliases defined in select(), which are not prefixed by orderBy()
+    private array $aliases = []; // Aliases defined in select(), which are not prefixed by orderBy() in strict mode
 
     private bool $has_json = false; // Whether a selected column may return JSON keys which need to be formatted
 
@@ -768,6 +768,40 @@ class Query
     ];
 
     /**
+     * Ensure the type of a condition's value can be used with its operator.
+     *
+     * Raw values, scalars and Stringable objects can be used with any operator, except:
+     *
+     * - null cannot be used with the LIKE, in and !in operators (it would match every or no row)
+     * - Arrays can only be used with the in and !in operators
+     *
+     * The null and !null operators validate their value separately.
+     *
+     * @param string $column
+     * @param string $operator
+     * @param mixed $value
+     * @return void
+     * @throws QueryException
+     */
+    private function validateValue(string $column, string $operator, mixed $value): void
+    {
+
+        if ($value instanceof Raw || $operator === self::OPERATOR_NULL || $operator === self::OPERATOR_NOT_NULL) {
+            return;
+        }
+
+        $is_in = $operator === self::OPERATOR_IN || $operator === self::OPERATOR_NOT_IN;
+
+        if (($value === null && ($is_in || isset(self::LIKE_OPERATORS[$operator])))
+            || (is_array($value) && !$is_in)
+            || (is_object($value) && !$value instanceof \Stringable)
+            || is_resource($value)) {
+            throw new QueryException('Unable to build query: invalid value for operator (' . $operator . ') for column (' . self::describe($column) . ')');
+        }
+
+    }
+
+    /**
      * @param string $condition (and/or)
      * @param string $column
      * @param string $operator
@@ -795,6 +829,8 @@ class Query
         if ($error !== null) {
             throw new QueryException($error);
         }
+
+        $this->validateValue($column, $operator, $value);
 
         $column = $this->parseConditionColumn($column);
 
@@ -1056,7 +1092,8 @@ class Query
      * If the column type is JSON, keys from within the JSON string can be ordered with the format of COLUMN->KEY.
      * JSON fields which do not exist are treated as null.
      *
-     * Aliases defined in select() can be used, and are not prefixed with the table name.
+     * In strict mode, aliases defined in select() can be used, and are not prefixed with the table name.
+     * When not in strict mode, all columns without a table name are prefixed with it, as in previous versions.
      *
      * Raw expressions can be used by including a Raw instance in the array of columns
      * (see Query::raw()). They are injected as-is, so must include the sort direction if needed.
@@ -1101,7 +1138,7 @@ class Query
 
             $this->defer($this->validateColumn($column));
 
-            if (!isset($this->aliases[$column])) {
+            if (!$this->strict || !isset($this->aliases[$column])) { // In strict mode, aliases are not prefixed
                 $column = $this->parseConditionColumn($column);
             }
 

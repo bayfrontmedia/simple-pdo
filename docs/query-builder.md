@@ -325,7 +325,7 @@ If the column type is `JSON`, keys from within the JSON string can be selected w
 The field will be returned as a multidimensional array.
 JSON fields which do not exist are returned with a value of `null`.
 
-An alias can be used with the format of `column AS alias`, and can be used by [orderBy](#orderby).
+An alias can be used with the format of `column AS alias`. In [strict mode](#strict-mode), it can be used by [orderBy](#orderby).
 
 Raw expressions can be selected by including a [raw](#raw) instance in the array of columns.
 
@@ -497,7 +497,9 @@ Values in the `$columns` array prefixed with a `-` will be ordered descending.
 If the column type is `JSON`, keys from within the JSON string can be ordered with the format of `COLUMN->KEY`.
 JSON fields which do not exist are treated as `null`.
 
-Aliases defined in [select](#select) can be used, and are not prefixed with the table name.
+In [strict mode](#strict-mode), aliases defined in [select](#select) can be used, and are not prefixed with the table name.
+When not in strict mode, columns without a table name are prefixed with it (as in previous versions),
+so use a [raw](#raw) value to order by an alias.
 
 Raw expressions can be used by including a [raw](#raw) instance in the array of columns.
 They are injected as-is, so must include the sort direction if needed.

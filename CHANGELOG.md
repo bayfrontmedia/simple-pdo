@@ -36,9 +36,11 @@ are recorded by `getQueryTime` and `getTotalQueries`
 - Added `reset` and `cursor` methods to the `Query` class
 - Added optional `$conditions` parameter to the `innerJoin`, `leftJoin` and `rightJoin` methods 
 of the `Query` class, whose values are bound as parameters (an empty array matches no rows)
+- **NOTE:** Classes which extend `Query` and override the `innerJoin`, `leftJoin` or `rightJoin` methods 
+must add the `array $conditions = []` parameter to their method signature
 - Added support for arrays with the `in` and `!in` operators, and booleans with the `null` and `!null` operators
 - Added support for table aliases (`table alias` or `table AS alias`) to the `Query` class. 
-Aliases defined in `select` can be used in `orderBy`
+In strict mode, aliases defined in `select` can be used in `orderBy`
 - Added optional `charset` configuration to the `MySql` adapter
 - Added support for custom adapters to `DbFactory`, using their fully qualified class name
 - Added PHPUnit tests (including MySQL integration tests), PHPStan and a GitHub Actions workflow, 
@@ -55,6 +57,10 @@ which tests PHP 8.0 to 8.5 with MySQL 8.0 and 8.4
 with characters which could be used for markup replaced
 - `Query` now releases each statement once its result has been fetched
 - `Query` now skips formatting the result when no JSON keys are selected
+- `Query::where()` and `Query::orWhere()` now throw `QueryException` for values which cannot be used with the operator 
+(`null` with the starts with, ends with, has, `in` and `!in` operators, arrays with operators other than `in` and `!in`, 
+and objects which are not `Stringable`), which previously threw a `TypeError`
+- The `null` and `!null` operators of `Query` now accept booleans, which previously threw `QueryException` for `false`
 - `Db` now tracks a count and total duration per connection instead of storing every query duration, 
 so memory usage no longer grows with the number of queries
 
@@ -74,7 +80,6 @@ Connections are now disconnected once no instances remain
 within previously inserted values, and removing trailing characters of the last condition's value
 - Fixed `Db::getLastQuery()` triggering a deprecation notice for `null` parameter values
 - Fixed `Query::startGroup()` generating invalid SQL when starting a group as the first item of another group
-- Fixed `Query` qualifying aliases with the table name in `orderBy`
 - Fixed `Query` generating invalid SQL for JSON keys (`COLUMN->KEY`) in `where` and `orderBy` 
 when the column did not include the table name
 - Fixed `Query` generating invalid SQL when using a table alias

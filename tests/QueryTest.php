@@ -264,7 +264,7 @@ final class QueryTest extends TestCase
             ->where('created_at', 'lt', Query::raw('NOW() - INTERVAL 1 DAY'))
             ->where('name', 'has', Query::raw("CONCAT('%', 'a', '%')"))
             ->where('id', 'in', Query::raw('SELECT item_id FROM orders'))
-            ->orderBy([Query::raw('FIELD(id, 3, 1, 2)'), '-upper_name']);
+            ->orderBy([Query::raw('FIELD(id, 3, 1, 2)'), Query::raw('upper_name DESC')]);
 
         $this->assertSame("SELECT items.id, UPPER(name) AS upper_name FROM items"
             . " WHERE items.created_at < NOW() - INTERVAL 1 DAY"
@@ -451,13 +451,63 @@ final class QueryTest extends TestCase
         $this->assertSame('SELECT i.name FROM items AS i', $this->query()->table('items AS i')->select('name')->toSql());
     }
 
-    public function testOrderByAliasIsNotPrefixed(): void
+    public function testOrderByAliasIsNotPrefixedInStrictMode(): void
     {
 
-        $query = $this->query()->table('items')->select(['name AS n', 'qty quantity'])->orderBy(['-n', 'quantity', 'id']);
+        $query = $this->query()->strict()->table('items')->select(['name AS n', 'qty quantity'])->orderBy(['-n', 'quantity', 'id']);
 
         $this->assertSame('SELECT items.name AS n, items.qty quantity FROM items ORDER BY n DESC, quantity ASC, items.id ASC', $query->toSql());
         $this->assertSame(['cherry', 'banana', 'apple'], array_column($query->get(), 'n'));
+
+    }
+
+    public function testOrderByAliasIsPrefixedWhenNotStrict(): void
+    {
+
+        // As in v5.4.5, so an alias which shadows a column (vendors.name AS name) still sorts by the column
+
+        $query = $this->query()->table('items')->select(['vendors.name AS name'])->orderBy(['name']);
+
+        $this->assertSame('SELECT vendors.name AS name FROM items ORDER BY items.name ASC', $query->toSql());
+
+    }
+
+    public function testInvalidValuesThrow(): void
+    {
+
+        $invalid = [
+            ['sw', null], ['!has', null], ['in', null], ['!in', null],
+            ['eq', [1]], ['gt', []], ['has', ['a']],
+            ['eq', new \stdClass()], ['in', new \stdClass()],
+        ];
+
+        foreach ($invalid as [$operator, $value]) {
+
+            try {
+                $this->query()->table('items')->where('name', $operator, $value);
+                $this->fail('Expected QueryException for ' . $operator);
+            } catch (QueryException) {
+                $this->assertTrue(true);
+            }
+
+        }
+
+        // Valid values
+
+        $stringable = new class {
+            public function __toString(): string
+            {
+                return 'x';
+            }
+        };
+
+        $query = $this->query()->table('items')
+            ->where('a', 'eq', null)
+            ->where('b', 'has', $stringable)
+            ->where('c', 'in', [1, 2])
+            ->where('d', 'eq', Query::raw('NOW()'));
+
+        $this->assertSame("SELECT * FROM items WHERE items.a = '' AND BINARY items.b LIKE ? AND items.c IN (?,?) AND items.d = NOW()", $query->toSql());
 
     }
 
