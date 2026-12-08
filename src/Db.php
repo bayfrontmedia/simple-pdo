@@ -2,18 +2,25 @@
 
 namespace Bayfront\SimplePdo;
 
-use Bayfront\ArrayHelpers\Arr;
 use Bayfront\SimplePdo\Exceptions\InvalidDatabaseException;
 use PDO;
 use PDOStatement;
+use Throwable;
 
 class Db
 {
 
     private static array $db_connections = []; // Db connections as PDO objects
+    private static int $instances = 0; // Number of existing instances which share the connections
     private string $current_db_name;
 
     public const DB_DEFAULT = 'default';
+
+    /**
+     * Can be used as the $conditions of delete() to explicitly delete all rows of a table.
+     * This is forward compatible with Simple PDO v6, which requires it.
+     */
+    public const ALL_ROWS = [];
 
     /**
      * Constructor.
@@ -27,11 +34,28 @@ class Db
     {
         self::$db_connections[$db_name] = $pdo;
         $this->current_db_name = $db_name;
+        self::$instances++;
     }
 
+    public function __clone()
+    {
+        self::$instances++;
+    }
+
+    /**
+     * Database connections are shared by all instances,
+     * so they are only disconnected once no instances remain.
+     */
     public function __destruct()
     {
-        $this->disconnectAll();
+
+        self::$instances--;
+
+        if (self::$instances <= 0) {
+            self::$instances = 0;
+            $this->disconnectAll();
+        }
+
     }
 
     /**
@@ -170,9 +194,12 @@ class Db
 
     private mixed $query_start; // Microtime for query start
     private mixed $stmt = NULL; // PDOStatement object
-    private string $raw_query = ''; // Last raw query
+    private string $raw_query = ''; // Last raw query (legacy format, see getLastQuery)
+    private string $sql = ''; // Last query, with placeholders
     private array $parameters = [];
-    private array $query_durations = []; // Records duration to execute each query
+    private string $last_db_name = ''; // Connection the last query was executed on
+    private array $query_counts = []; // Number of queries executed, by connection name
+    private array $query_times = []; // Total duration in seconds of queries executed, by connection name
 
     /**
      * Resets all query-specific data and begins timer for current query.
@@ -184,6 +211,55 @@ class Db
         $this->query_start = microtime(true);
         $this->stmt = NULL;
         $this->raw_query = '';
+        $this->sql = '';
+        $this->parameters = [];
+        $this->last_db_name = $this->current_db_name;
+    }
+
+    /**
+     * Record the duration of the current query.
+     *
+     * @return void
+     */
+    private function recordDuration(): void
+    {
+        $this->addQueryTime($this->last_db_name, microtime(true) - $this->query_start);
+    }
+
+    /**
+     * Add a query to the count and total duration of a connection.
+     *
+     * Only the count and total are kept, so memory usage does not grow with the number of queries.
+     *
+     * @param string $db_name
+     * @param float $duration
+     * @return void
+     */
+    private function addQueryTime(string $db_name, float $duration): void
+    {
+        $this->query_counts[$db_name] = ($this->query_counts[$db_name] ?? 0) + 1;
+        $this->query_times[$db_name] = ($this->query_times[$db_name] ?? 0) + $duration;
+    }
+
+    /**
+     * Prepare and execute a query built by this class, using positional parameters.
+     *
+     * @param string $query
+     * @param string $raw_query
+     * @param array $params
+     * @return bool
+     */
+    private function executeBuiltQuery(string $query, string $raw_query, array $params): bool
+    {
+
+        $this->sql = $query;
+        $this->raw_query = $raw_query;
+        $this->parameters = array_values($params);
+
+        $this->stmt = $this->prepare($query);
+
+        return $this->stmt->execute($this->parameters);
+
     }
 
     /**
@@ -198,6 +274,8 @@ class Db
         $this->reset();
 
         $this->stmt = $this->prepare($query);
+
+        $this->sql = $query;
 
         $this->raw_query = $query;
 
@@ -222,6 +300,8 @@ class Db
      * Binds multiple values to parameters from placeholders,
      * and sets the most applicable data type for the parameter.
      *
+     * Named parameters can be given with or without a leading ":".
+     *
      * @param array $params
      * @return void
      */
@@ -230,31 +310,40 @@ class Db
 
         $this->parameters = $params;
 
-        if (!empty($params)) {
+        $offset = 0; // Position in the raw query after the last replaced positional placeholder
 
-            foreach ($params as $placeholder => $value) {
+        foreach ($params as $placeholder => $value) {
 
-                if (is_int($placeholder)) {
-                    $placeholder = $placeholder + 1;
-                } else {
-                    $placeholder = ':' . $placeholder;
+            if (is_int($placeholder)) {
+                $placeholder = $placeholder + 1;
+            } else {
+                $placeholder = ':' . ltrim($placeholder, ':');
+            }
+
+            $type = match (true) {
+                is_bool($value) => PDO::PARAM_BOOL,
+                is_null($value) => PDO::PARAM_NULL,
+                is_int($value) => PDO::PARAM_INT,
+                default => PDO::PARAM_STR,
+            };
+
+            $this->stmt->bindValue($placeholder, $value, $type);
+
+            // Legacy raw query
+
+            $replacement = is_scalar($value) ? (string)$value : '';
+
+            if (is_int($placeholder)) {
+
+                $position = strpos($this->raw_query, '?', $offset);
+
+                if ($position !== false) {
+                    $this->raw_query = substr_replace($this->raw_query, $replacement, $position, 1);
+                    $offset = $position + strlen($replacement);
                 }
 
-                $type = match (true) {
-                    is_bool($value) => PDO::PARAM_BOOL,
-                    is_null($value) => PDO::PARAM_NULL,
-                    is_int($value) => PDO::PARAM_INT,
-                    default => PDO::PARAM_STR,
-                };
-
-                $this->stmt->bindValue($placeholder, $value, $type);
-
-                if (is_int($placeholder)) {
-                    $this->raw_query = preg_replace('/[?]/', $value, $this->raw_query, 1);
-                } else {
-                    $this->raw_query = str_replace($placeholder, $value, $this->raw_query);
-                }
-
+            } else {
+                $this->raw_query = str_replace($placeholder, $replacement, $this->raw_query);
             }
 
         }
@@ -273,7 +362,7 @@ class Db
 
         $return = $this->executeQuery($query, $params);
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
 
@@ -298,7 +387,7 @@ class Db
             $return = $this->stmt->fetchAll(PDO::FETCH_OBJ);
         }
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
 
@@ -323,7 +412,7 @@ class Db
             $return = $this->stmt->fetch(PDO::FETCH_OBJ);
         }
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
 
@@ -343,9 +432,74 @@ class Db
 
         $return = $this->stmt->fetchColumn();
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
+
+    }
+
+    /**
+     * Returns a query builder for the given table, using the current database connection.
+     *
+     * The duration of each query it executes is recorded, and included in
+     * getQueryTime() and getTotalQueries() for the current connection.
+     *
+     * NOTE: The query builder sets PDO::ATTR_ERRMODE to PDO::ERRMODE_EXCEPTION on the connection.
+     *
+     * @param string $table
+     * @return Query
+     */
+    public function table(string $table): Query
+    {
+
+        $db_name = $this->current_db_name;
+
+        $query = new Query($this->getCurrentConnection(), function (float $duration) use ($db_name): void {
+            $this->addQueryTime($db_name, $duration);
+        });
+
+        return $query->table($table);
+
+    }
+
+    /**
+     * Builds a WHERE clause from an array of conditions (where key = value).
+     *
+     * @param array $conditions (Modified to only include values which require a placeholder)
+     * @param string $raw_query (Legacy raw query)
+     * @return string
+     */
+    private function buildWhere(array &$conditions, string &$raw_query): string
+    {
+
+        if (empty($conditions)) {
+            return '';
+        }
+
+        $query = ' WHERE ';
+
+        $raw_query .= ' WHERE ';
+
+        foreach ($conditions as $k => $v) {
+
+            if ($v === null) {
+
+                $query .= $k . ' IS NULL AND ';
+                $raw_query .= $k . ' IS NULL AND ';
+                unset($conditions[$k]);
+
+            } else {
+
+                $query .= $k . '=? AND ';
+                $raw_query .= $k . '=' . (is_scalar($v) ? $v : '') . ' AND ';
+
+            }
+
+        }
+
+        $raw_query = substr($raw_query, 0, -5); // Remove trailing " AND "
+
+        return substr($query, 0, -5);
 
     }
 
@@ -368,7 +522,9 @@ class Db
 
         $query .= ') VALUES (';
 
-        $raw_query = $query . implode(', ', $values);
+        $raw_query = $query . implode(', ', array_map(function (mixed $value): string {
+                return is_scalar($value) ? (string)$value : '';
+            }, $values));
 
         $query .= implode(', ', array_fill(0, count($values), '?'));
 
@@ -394,13 +550,9 @@ class Db
 
         }
 
-        $this->raw_query = $raw_query; // Save raw query
+        $return = $this->executeBuiltQuery($query, $raw_query, $values);
 
-        $this->stmt = $this->prepare($query);
-
-        $return = $this->stmt->execute(array_values($values));
-
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
 
@@ -434,38 +586,22 @@ class Db
             } else {
 
                 $query .= $k . '=?, ';
-                $raw_query .= $k . '=' . $v . ', ';
+                $raw_query .= $k . '=' . (is_scalar($v) ? $v : '') . ', ';
 
             }
 
         }
 
-        $query = rtrim($query, ', ') . ' WHERE ';
+        $query = rtrim($query, ', ');
 
-        $raw_query = rtrim($raw_query, ', ') . ' WHERE ';
+        $raw_query = rtrim($raw_query, ', ');
 
-        foreach ($conditions as $k => $v) {
-
-            if ($v === null) {
-
-                $query .= $k . ' IS NULL AND ';
-                $raw_query .= $k . ' IS NULL AND ';
-                unset($conditions[$k]);
-
-            } else {
-
-                $query .= $k . '=? AND ';
-                $raw_query .= $k . '=' . $v . ' AND ';
-
-            }
-
+        if (empty($conditions)) { // Not updating all rows is intentional (results in an invalid query, as in previous versions)
+            $query .= ' WHERE';
+            $raw_query .= ' WHERE';
+        } else {
+            $query .= $this->buildWhere($conditions, $raw_query);
         }
-
-        $query = rtrim($query, ' AND');
-
-        $raw_query = rtrim($raw_query, ' AND');
-
-        $this->raw_query = $raw_query; // Save raw query
 
         $placeholders = array_values($values);
 
@@ -473,11 +609,9 @@ class Db
             $placeholders[] = $condition;
         }
 
-        $this->stmt = $this->prepare($query);
+        $this->executeBuiltQuery($query, $raw_query, $placeholders);
 
-        $this->stmt->execute(array_values($placeholders));
-
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $this->stmt->rowCount() > 0; // Return bool if rows were actually updated
 
@@ -487,13 +621,13 @@ class Db
      * Deletes row(s).
      *
      * NOTE: Leaving the $conditions array empty will delete all rows of the table, so use with caution!
+     * Use Db::ALL_ROWS as the $conditions to make this explicit (which is required in v6).
      *
      * For this reason, the $conditions array must be passed to this method as an added precaution.
      *
      * @param string $table
      * @param array $conditions (Where key = value)
      * @return bool
-     * @noinspection DuplicatedCode
      */
     public function delete(string $table, array $conditions): bool
     {
@@ -506,42 +640,11 @@ class Db
 
         $raw_query = $query;
 
-        if (!empty($conditions)) {
+        $query .= $this->buildWhere($conditions, $raw_query);
 
-            $query .= ' WHERE ';
+        $this->executeBuiltQuery($query, $raw_query, $conditions);
 
-            $raw_query .= ' WHERE ';
-
-            foreach ($conditions as $k => $v) {
-
-                if ($v === null) {
-
-                    $query .= $k . ' IS NULL AND ';
-                    $raw_query .= $k . ' IS NULL AND ';
-                    unset($conditions[$k]);
-
-                } else {
-
-                    $query .= $k . '=? AND ';
-                    $raw_query .= $k . '=' . $v . ' AND ';
-
-                }
-
-            }
-
-            $query = rtrim($query, ' AND');
-
-            $raw_query = rtrim($raw_query, ' AND');
-
-        }
-
-        $this->raw_query = $raw_query; // Save raw query
-
-        $this->stmt = $this->prepare($query);
-
-        $this->stmt->execute(array_values($conditions));
-
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $this->stmt->rowCount() > 0; // Return bool if rows were actually deleted
 
@@ -553,8 +656,6 @@ class Db
      * @param string $table
      * @param array $conditions (Where key = value)
      * @return int
-     *
-     * @noinspection DuplicatedCode
      */
     public function count(string $table, array $conditions = []): int
     {
@@ -565,44 +666,13 @@ class Db
 
         $raw_query = $query;
 
-        if (!empty($conditions)) {
+        $query .= $this->buildWhere($conditions, $raw_query);
 
-            $query .= ' WHERE ';
-
-            $raw_query .= ' WHERE ';
-
-            foreach ($conditions as $k => $v) {
-
-                if ($v === null) {
-
-                    $query .= $k . ' IS NULL AND ';
-                    $raw_query .= $k . ' IS NULL AND ';
-                    unset($conditions[$k]);
-
-                } else {
-
-                    $query .= $k . '=? AND ';
-                    $raw_query .= $k . '=' . $v . ' AND ';
-
-                }
-
-            }
-
-            $query = rtrim($query, ' AND');
-
-            $raw_query = rtrim($raw_query, ' AND');
-
-        }
-
-        $this->raw_query = $raw_query; // Save raw query
-
-        $this->stmt = $this->prepare($query);
-
-        $this->stmt->execute(array_values($conditions));
+        $this->executeBuiltQuery($query, $raw_query, $conditions);
 
         $return = (int)$this->stmt->fetchColumn();
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
 
@@ -625,48 +695,15 @@ class Db
 
         $raw_query = $query;
 
-        if (!empty($conditions)) {
-
-            $query .= ' WHERE ';
-
-            $raw_query .= ' WHERE ';
-
-            foreach ($conditions as $k => $v) {
-
-                if ($v === null) {
-
-                    $query .= $k . ' IS NULL AND ';
-                    $raw_query .= $k . ' IS NULL AND ';
-                    unset($conditions[$k]);
-
-                } else {
-
-                    $query .= $k . '=? AND ';
-                    $raw_query .= $k . '=' . $v . ' AND ';
-
-                }
-
-            }
-
-            $query = rtrim($query, ' AND');
-
-            $raw_query = rtrim($raw_query, ' AND');
-
-        }
-
-        $query .= ' LIMIT 1';
+        $query .= $this->buildWhere($conditions, $raw_query) . ' LIMIT 1';
 
         $raw_query .= ' LIMIT 1';
 
-        $this->raw_query = $raw_query; // Save raw query
-
-        $this->stmt = $this->prepare($query);
-
-        $this->stmt->execute(array_values($conditions));
+        $this->executeBuiltQuery($query, $raw_query, $conditions);
 
         $return = $this->stmt->fetchColumn() !== false;
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
 
@@ -679,7 +716,6 @@ class Db
      * @param string $column
      * @param array $conditions (Where key = value)
      * @return int
-     * @noinspection DuplicatedCode
      */
     public function sum(string $table, string $column, array $conditions = []): int
     {
@@ -690,46 +726,68 @@ class Db
 
         $raw_query = $query;
 
-        if (!empty($conditions)) {
+        $query .= $this->buildWhere($conditions, $raw_query);
 
-            $query .= ' WHERE ';
-
-            $raw_query .= ' WHERE ';
-
-            foreach ($conditions as $k => $v) {
-
-                if ($v === null) {
-
-                    $query .= $k . ' IS NULL AND ';
-                    $raw_query .= $k . ' IS NULL AND ';
-                    unset($conditions[$k]);
-
-                } else {
-
-                    $query .= $k . '=? AND ';
-                    $raw_query .= $k . '=' . $v . ' AND ';
-
-                }
-
-            }
-
-            $query = rtrim($query, ' AND');
-
-            $raw_query = rtrim($raw_query, ' AND');
-
-        }
-
-        $this->raw_query = $raw_query; // Save raw query
-
-        $this->stmt = $this->prepare($query);
-
-        $this->stmt->execute(array_values($conditions));
+        $this->executeBuiltQuery($query, $raw_query, $conditions);
 
         $return = (int)$this->stmt->fetchColumn();
 
-        $this->query_durations[$this->current_db_name][] = microtime(true) - $this->query_start; // Record query duration
+        $this->recordDuration();
 
         return $return;
+
+    }
+
+    /*
+     * |--------------------------------------------------------------------------
+     * | Transactions
+     * |--------------------------------------------------------------------------
+     */
+
+    /**
+     * Executes a callback within a transaction on the current database connection.
+     *
+     * The callback receives this Db instance, and its return value is returned.
+     * The transaction is committed if the callback returns, or rolled back if it throws,
+     * in which case the exception is rethrown.
+     *
+     * The transaction is committed or rolled back on the connection it began on,
+     * and the current connection is restored afterward, even if useConnection() was used within the callback.
+     *
+     * @param callable $callback
+     * @return mixed
+     * @throws Throwable
+     */
+    public function transaction(callable $callback): mixed
+    {
+
+        $db_name = $this->current_db_name;
+
+        $pdo = $this->getCurrentConnection();
+
+        $pdo->beginTransaction();
+
+        try {
+
+            $result = $callback($this);
+
+            $pdo->commit();
+
+            return $result;
+
+        } catch (Throwable $e) {
+
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            throw $e;
+
+        } finally {
+
+            $this->current_db_name = $db_name;
+
+        }
 
     }
 
@@ -767,6 +825,16 @@ class Db
         return self::$db_connections[$this->current_db_name]->rollback();
     }
 
+    /**
+     * Checks if a transaction is currently active on the current database connection.
+     *
+     * @return bool
+     */
+    public function inTransaction(): bool
+    {
+        return self::$db_connections[$this->current_db_name]->inTransaction();
+    }
+
     /*
      * |--------------------------------------------------------------------------
      * | Query information
@@ -774,9 +842,41 @@ class Db
      */
 
     /**
-     * Returns last raw query.
+     * Returns the last query.
+     *
+     * Including parameters is for debugging purposes only, and the result should never be executed.
+     * Parameters are quoted using the connection the query was executed on,
+     * and placeholders within quoted strings and identifiers (such as '12:30') are not replaced.
+     *
+     * @param bool $include_parameters (Insert properly quoted parameters into the query)
+     * @return string
+     */
+    public function toSql(bool $include_parameters = false): string
+    {
+
+        if ($include_parameters && isset(self::$db_connections[$this->last_db_name])) {
+            return Interpolator::interpolate(self::$db_connections[$this->last_db_name], $this->sql, $this->parameters);
+        }
+
+        return $this->sql;
+
+    }
+
+    /**
+     * Returns the parameters of the last query.
+     *
+     * @return array
+     */
+    public function getParameters(): array
+    {
+        return $this->parameters;
+    }
+
+    /**
+     * Returns last raw query, with unquoted parameters inserted.
      *
      * @return string
+     * @deprecated Deprecated in favor of toSql()
      */
     public function getLastQuery(): string
     {
@@ -787,10 +887,11 @@ class Db
      * Returns last query parameters.
      *
      * @return array
+     * @deprecated Deprecated in favor of getParameters()
      */
     public function getLastParameters(): array
     {
-        return $this->parameters;
+        return $this->getParameters();
     }
 
     /**
@@ -826,10 +927,11 @@ class Db
      * @param string $db_name
      * @param float $duration (Microseconds as float)
      * @return void
+     * @deprecated Deprecated in favor of table(), which records the duration of query builder queries automatically
      */
     public function setQueryTime(string $db_name, float $duration = 0): void
     {
-        $this->query_durations[$db_name][] = $duration;
+        $this->addQueryTime($db_name, $duration);
     }
 
     /**
@@ -843,12 +945,10 @@ class Db
     {
 
         if ($db_name == '') {
-            return number_format((float)array_sum(Arr::dot($this->query_durations)), $decimals);
-        } else if (!isset($this->query_durations[$db_name])) {
-            return 0;
+            return round((float)array_sum($this->query_times), $decimals);
         }
 
-        return number_format((float)array_sum($this->query_durations[$db_name]), $decimals);
+        return round((float)($this->query_times[$db_name] ?? 0), $decimals);
     }
 
     /**
@@ -861,12 +961,10 @@ class Db
     {
 
         if ($db_name == '') {
-            return count(Arr::dot($this->query_durations));
-        } else if (!isset($this->query_durations[$db_name])) {
-            return 0;
+            return (int)array_sum($this->query_counts);
         }
 
-        return count($this->query_durations[$db_name]);
+        return $this->query_counts[$db_name] ?? 0;
 
     }
 

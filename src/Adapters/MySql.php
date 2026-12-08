@@ -28,6 +28,9 @@ class MySql implements AdapterInterface
     /**
      * Connect.
      *
+     * Required configuration keys: host, port, database, user and password.
+     * Optional configuration keys: charset (e.g. utf8mb4) and options (array of PDO attributes).
+     *
      * @param array $config
      * @return PDO
      * @throws ConfigurationException
@@ -40,7 +43,17 @@ class MySql implements AdapterInterface
             throw new ConfigurationException('Invalid adapter configuration');
         }
 
-        $dsn = 'mysql:host=' . $config['host'] . ';port= ' . $config['port'] . ';dbname=' . $config['database'];
+        $dsn = 'mysql:host=' . $config['host'] . ';port=' . $config['port'] . ';dbname=' . $config['database'];
+
+        if (isset($config['charset'])) { // Optional
+
+            if (!is_string($config['charset']) || preg_match('/^[A-Za-z0-9_]+$/', $config['charset']) !== 1) {
+                throw new ConfigurationException('Invalid adapter configuration: invalid charset');
+            }
+
+            $dsn .= ';charset=' . $config['charset'];
+
+        }
 
         $options = self::$default_options;
 

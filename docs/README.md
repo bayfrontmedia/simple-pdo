@@ -42,17 +42,25 @@ Once an instance is created, you can begin using Simple PDO.
 - [count](#count)
 - [exists](#exists)
 - [sum](#sum)
+- [table](#table)
+
+**Transactions**
+
+- [transaction](#transaction)
 - [beginTransaction](#begintransaction)
 - [commitTransaction](#committransaction)
 - [rollbackTransaction](#rollbacktransaction)
+- [inTransaction](#intransaction)
 
 **Query information**
 
-- [getLastQuery](#getlastquery)
-- [getLastParameters](#getlastparameters)
+- [toSql](#tosql)
+- [getParameters](#getparameters)
+- [getLastQuery](#getlastquery) (deprecated)
+- [getLastParameters](#getlastparameters) (deprecated)
 - [rowCount](#rowcount)
 - [lastInsertId](#lastinsertid)
-- [setQueryTime](#setquerytime)
+- [setQueryTime](#setquerytime) (deprecated)
 - [getQueryTime](#getquerytime)
 - [getTotalQueries](#gettotalqueries)
 
@@ -417,6 +425,7 @@ $db->update('items', [
 Deletes row(s).
 
 **NOTE:** Leaving the `$conditions` array empty will delete all rows of the table, so use with caution!
+Use the `Db::ALL_ROWS` constant as the `$conditions` to make this explicit, which is required as of v6.
 
 **Parameters:**
 
@@ -513,13 +522,80 @@ $sum = $db->sum('items', 'quantity', [
 
 <hr />
 
+### table
+
+**Description:**
+
+Returns a [query builder](query-builder.md) for the given table, using the current database connection.
+
+The duration of each query it executes is recorded, and included in 
+[getQueryTime](#getquerytime) and [getTotalQueries](#gettotalqueries) for the current connection.
+
+**NOTE:** The query builder sets `PDO::ATTR_ERRMODE` to `PDO::ERRMODE_EXCEPTION` on the connection.
+
+**Parameters:**
+
+- `$table` (string)
+
+**Returns:**
+
+- (`Bayfront\SimplePdo\Query`)
+
+**Example:**
+
+```php
+$items = $db->table('items')
+    ->select(['id', 'name'])
+    ->where('quantity', 'gt', 0)
+    ->get();
+```
+
+<hr />
+
+### transaction
+
+**Description:**
+
+Executes a callback within a transaction on the current database connection.
+
+The callback receives the `Db` instance, and its return value is returned.
+The transaction is committed if the callback returns, or rolled back if it throws, in which case the exception is rethrown.
+
+The transaction is committed or rolled back on the connection it began on,
+and the current connection is restored afterward, even if `useConnection()` was used within the callback.
+
+**Parameters:**
+
+- `$callback` (callable)
+
+**Returns:**
+
+- (mixed)
+
+**Example:**
+
+```php
+$id = $db->transaction(function (Db $db): string {
+
+    $db->insert('orders', ['customer_id' => 1]);
+    $id = $db->lastInsertId();
+    $db->insert('order_items', ['order_id' => $id, 'item_id' => 5]);
+
+    return $id;
+
+});
+```
+
+<hr />
+
 ### beginTransaction
 
 **Description:**
 
 Begins a transaction.
 
-Once a transaction has begun, all database modifications across multiple queries will be rolled back if any fail, or if cancelled by calling `rollbackTransaction()`.
+Once a transaction has begun, all database modifications across multiple queries will be rolled back if any fail, 
+or if cancelled by calling `rollbackTransaction()`.
 
 **Parameters:**
 
@@ -573,11 +649,71 @@ Cancels a transaction which has begun, and rolls back any modifications since th
 
 <hr />
 
+### inTransaction
+
+**Description:**
+
+Checks if a transaction is currently active on the current database connection.
+
+**Parameters:**
+
+- None
+
+**Returns:**
+
+- (bool)
+
+<hr />
+
+### toSql
+
+**Description:**
+
+Returns the last query.
+
+Including parameters is for debugging purposes only, and the result should never be executed.
+Parameters are quoted using the connection the query was executed on,
+and placeholders within quoted strings and identifiers (such as `'12:30'`) are not replaced.
+
+**Parameters:**
+
+- `$include_parameters = false` (bool): Insert properly quoted parameters into the query
+
+**Returns:**
+
+- (string)
+
+**Example:**
+
+```php
+echo $db->toSql(true);
+```
+
+<hr />
+
+### getParameters
+
+**Description:**
+
+Returns the parameters of the last query.
+
+**Parameters:**
+
+- None
+
+**Returns:**
+
+- (array)
+
+<hr />
+
 ### getLastQuery
 
 **Description:**
 
-Returns last raw query.
+Returns last raw query, with unquoted parameters inserted.
+
+This method is deprecated in favor of [toSql](#tosql).
 
 **Parameters:**
 
@@ -601,6 +737,8 @@ echo $db->getLastQuery();
 
 Returns last query parameters.
 
+This method is deprecated in favor of [getParameters](#getparameters).
+
 **Parameters:**
 
 - None
@@ -612,7 +750,7 @@ Returns last query parameters.
 **Example:**
 
 ```php
-print_r($db->getLastParameters();
+print_r($db->getLastParameters());
 ```
 
 <hr />
@@ -667,6 +805,8 @@ echo $db->lastInsertId();
 
 Add a query time to be tracked using `getQueryTime` and `getTotalQueries`.
 This is helpful to track queries using the [query builder](query-builder.md).
+
+This method is deprecated in favor of [table](#table), which records the duration of query builder queries automatically.
 
 **Parameters:**
 

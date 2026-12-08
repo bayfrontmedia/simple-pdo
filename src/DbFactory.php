@@ -11,7 +11,37 @@ class DbFactory
 {
 
     /**
+     * Returns the class name of an adapter, or null if invalid.
+     *
+     * The adapter can be the name of an included adapter (e.g. "MySql"),
+     * or the fully qualified class name of a custom adapter which implements AdapterInterface.
+     *
+     * @param mixed $adapter
+     * @return class-string<AdapterInterface>|null
+     */
+    private static function getAdapter(mixed $adapter): ?string
+    {
+
+        if (!is_string($adapter) || $adapter === '') {
+            return null;
+        }
+
+        if (class_exists('Bayfront\\SimplePdo\\Adapters\\' . $adapter)) { // Included adapter
+            $adapter = 'Bayfront\\SimplePdo\\Adapters\\' . $adapter;
+        } else if (!class_exists($adapter) || !is_subclass_of($adapter, AdapterInterface::class)) {
+            return null;
+        }
+
+        /** @var class-string<AdapterInterface> $adapter */
+        return $adapter;
+
+    }
+
+    /**
      * Create Simple PDO instance from configuration array.
+     *
+     * The adapter of each connection can be the name of an included adapter (e.g. "MySql"),
+     * or the fully qualified class name of a custom adapter which implements AdapterInterface.
      *
      * @param array $array
      * @return Db
@@ -30,15 +60,13 @@ class DbFactory
 
             // Check valid adapter
 
-            if (!isset($db_config['adapter']) || !class_exists('Bayfront\SimplePdo\\Adapters\\' . $db_config['adapter'])) {
+            $adapter = self::getAdapter($db_config['adapter'] ?? null);
+
+            if ($adapter === null) {
 
                 throw new ConfigurationException('Invalid database configuration (' . $name . '): adapter not specified or does not exist');
 
             }
-
-            /** @var AdapterInterface $adapter */
-
-            $adapter = 'Bayfront\SimplePdo\Adapters\\' . $db_config['adapter'];
 
             if ($current_db_name === null) { // First listed connection
 

@@ -1,0 +1,10 @@
+parameters:
+    level: 6
+    phpVersion:
+        min: 80000
+        max: 80599
+    paths:
+        - src
+    ignoreErrors:
+        -
+            identifier: missingType.iterableValue
