@@ -74,4 +74,7 @@ try {
 
 The array keys define the connection names.
 Each name must be unique, and each connection must specify a valid adapter.
+
+The adapter can be the name of an included adapter (`MySql`),
+or the fully qualified class name of a custom adapter which implements `Bayfront\SimplePdo\Interfaces\AdapterInterface`.
 The first listed connection name in the array will be set as the current database.

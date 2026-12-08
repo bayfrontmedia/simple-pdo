@@ -9,6 +9,7 @@ It can be created manually, or by using the included adapter.
 ## Manual creation
 
 To create a `PDO` instance manually,
+
 ```php
 $pdo = new PDO(
     'mysql:host=DB_HOST;dbname=DB_TO_USE',
@@ -36,6 +37,7 @@ $config = [
     'database' => 'DB_TO_USE',
     'user' => 'DB_USER',
     'password' => 'DB_USER_PASSWORD',
+    'charset' => 'utf8mb4', // Optional
     'options' => [] // Optional key => value array of connection options
 ];
 

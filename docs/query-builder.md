@@ -19,7 +19,51 @@ use Bayfront\SimplePdo\Query;
 $query = new Query($pdo); // $pdo as a PDO instance
 ```
 
+An optional callback can be passed as the second parameter, which receives the duration in seconds (`float`)
+of each executed query.
+
+When using the [Db](README.md) class, its [table](README.md#table) method returns a `Query` instance 
+for the current database connection, whose query durations are included in 
+[getQueryTime](README.md#getquerytime) and [getTotalQueries](README.md#gettotalqueries):
+
+```php
+$results = $db->table('items')->where('qty', 'gt', 0)->get();
+```
+
+### Strict mode
+
+Strict mode is recommended when any part of a query (such as a column, sort order or value) may come from user input.
+In strict mode:
+
+- Values passed to [where](#where) and [orWhere](#orwhere) are always bound as parameters. 
+Strings which look like MySQL functions are not injected into the query; use [raw](#raw) instead.
+- Table and column names must be valid identifiers (letters, numbers, `_` and `$`, not starting with a number, 
+with `.` separating the table from the column).
+An invalid column passed to [where](#where) or [orWhere](#orwhere) throws a `QueryException`.
+Any other invalid table or column (such as in [select](#select) or [orderBy](#orderby)) throws a `PDOException`
+when the query is executed, as the methods used to build the query do not throw exceptions.
+JSON keys (`COLUMN->KEY`) and aliases (`column AS alias`) are still supported.
+Functions and expressions in column positions must use [raw](#raw).
+- When the query is executed, integer and boolean parameters are bound as integers (and `null` as `NULL`),
+instead of binding all parameters as strings. In MySQL, comparing a string column to an integer 
+(such as `where('code', 'eq', 0)`) then compares numerically, so pass strings when querying string columns.
+
+Strict mode matches the behavior of Simple PDO v6.
+It can be enabled for a single query using [strict](#strict), or by default using [setStrictDefault](#setstrictdefault).
+
+```php
+Query::setStrictDefault(true); // All subsequently created queries
+```
+
 ## Public methods
+
+**Configuration**
+
+- [strict](#strict)
+- [isStrict](#isstrict)
+- [setStrictDefault](#setstrictdefault)
+- [reset](#reset)
+- [raw](#raw)
 
 **Build query**
 
@@ -42,12 +86,119 @@ $query = new Query($pdo); // $pdo as a PDO instance
 **Fetch results**
 
 - [get](#get)
+- [cursor](#cursor)
 - [row](#row)
 - [single](#single)
-- [getLastQuery](#getlastquery)
-- [getLastParameters](#getlastparameters)
+- [toSql](#tosql)
+- [getParameters](#getparameters)
+- [getLastQuery](#getlastquery) (deprecated)
+- [getLastParameters](#getlastparameters) (deprecated)
 - [aggregate](#aggregate)
-- [getTotalRows](#gettotalrows)
+- [getTotalRows](#gettotalrows) (deprecated)
+
+<hr />
+
+### strict
+
+**Description:**
+
+Enable or disable [strict mode](#strict-mode) for this query.
+
+Strict mode must be enabled before building the query, as previously added clauses are not validated.
+
+**Parameters:**
+
+- `$strict = true` (bool)
+
+**Returns:**
+
+- (self)
+
+<hr />
+
+### isStrict
+
+**Description:**
+
+Is [strict mode](#strict-mode) enabled for this query?
+
+**Parameters:**
+
+- (None)
+
+**Returns:**
+
+- (bool)
+
+<hr />
+
+### setStrictDefault
+
+**Description:**
+
+Static method to set whether [strict mode](#strict-mode) is enabled by default for all subsequently created queries,
+including those created by [Db->table()](README.md#table).
+
+**Parameters:**
+
+- `$strict` (bool)
+
+**Returns:**
+
+- (void)
+
+<hr />
+
+### reset
+
+**Description:**
+
+Clear all query data so the instance can be used to build a new query.
+
+Strict mode and the `$on_execute` callback are kept.
+To reuse a partially built query, use `clone` instead.
+
+**Parameters:**
+
+- (None)
+
+**Returns:**
+
+- (self)
+
+<hr />
+
+### raw
+
+**Description:**
+
+Static method to mark a string as a raw SQL expression, such as a MySQL function (e.g. `NOW()`).
+
+It will be injected into the query as-is, so it must **never** contain user input.
+
+A `Raw` instance can be used:
+
+- As a column within the array of columns passed to [select](#select), [groupBy](#groupby) and [orderBy](#orderby)
+- As the value of [where](#where) and [orWhere](#orwhere)
+- As a value of the `$conditions` of [innerJoin](#innerjoin), [leftJoin](#leftjoin) and [rightJoin](#rightjoin)
+
+**Parameters:**
+
+- `$sql` (string)
+
+**Returns:**
+
+- (`Bayfront\SimplePdo\Raw`)
+
+**Example:**
+
+```php
+$query->table('items')
+    ->select(['id', Query::raw('COUNT(*) AS total')])
+    ->where('created_at', 'lt', Query::raw('NOW() - INTERVAL 1 DAY'))
+    ->groupBy(['id'])
+    ->orderBy(['-total']);
+```
 
 <hr />
 
@@ -56,6 +207,9 @@ $query = new Query($pdo); // $pdo as a PDO instance
 **Description:**
 
 Define the table to query.
+
+An alias can be used with the format of `table alias` or `table AS alias`,
+in which case columns without a table name are prefixed with the alias.
 
 **Parameters:**
 
@@ -89,11 +243,19 @@ Add a `DISTINCT` clause to the query.
 
 Add `INNER JOIN` clause to the query.
 
+Additional conditions (joined with `AND`, as `column => value`) are bound as parameters:
+
+- A `null` value checks for `IS NULL`
+- An array value checks for `IN` (an empty array matches no rows)
+- A [raw](#raw) value is injected as-is
+- Any other value checks for equality
+
 **Parameters:**
 
 - `$table` (string)
 - `$col1` (string)
 - `$col2` (string)
+- `$conditions = []` (array)
 
 **Returns:**
 
@@ -107,11 +269,19 @@ Add `INNER JOIN` clause to the query.
 
 Add `LEFT JOIN` clause to the query.
 
+Additional conditions (joined with `AND`, as `column => value`) are bound as parameters:
+
+- A `null` value checks for `IS NULL`
+- An array value checks for `IN` (an empty array matches no rows)
+- A [raw](#raw) value is injected as-is
+- Any other value checks for equality
+
 **Parameters:**
 
 - `$table` (string)
 - `$col1` (string)
 - `$col2` (string)
+- `$conditions = []` (array)
 
 **Returns:**
 
@@ -125,11 +295,19 @@ Add `LEFT JOIN` clause to the query.
 
 Add `RIGHT JOIN` clause to the query.
 
+Additional conditions (joined with `AND`, as `column => value`) are bound as parameters:
+
+- A `null` value checks for `IS NULL`
+- An array value checks for `IN` (an empty array matches no rows)
+- A [raw](#raw) value is injected as-is
+- Any other value checks for equality
+
 **Parameters:**
 
 - `$table` (string)
 - `$col1` (string)
 - `$col2` (string)
+- `$conditions = []` (array)
 
 **Returns:**
 
@@ -146,6 +324,12 @@ Define column(s) to select.
 If the column type is `JSON`, keys from within the JSON string can be selected with the format of `COLUMN->KEY`.
 The field will be returned as a multidimensional array.
 JSON fields which do not exist are returned with a value of `null`.
+
+An alias can be used with the format of `column AS alias`, and can be used by [orderBy](#orderby).
+
+Raw expressions can be selected by including a [raw](#raw) instance in the array of columns.
+
+If no columns are selected, all columns will be selected.
 
 **Parameters:**
 
@@ -193,13 +377,16 @@ Available operators are:
 
 The `OPERATOR_*` constants can be used for this purpose.
 
-The `in` and `!in` operators accept multiple comma-separated values.
+The `in` and `!in` operators accept an array of values, or multiple comma-separated values.
 
-The `null` and `!null` operators accept one of two values: `true` and `false`.
+The `null` and `!null` operators accept one of two values: `true` and `false` (as a string or boolean).
 The `VALUE_*` constants can be used for this purpose.
 
-> **NOTE:** Some native MySQL functions can be used as the `$value`, however, they will be
-> injected into the query as strings, so they can be vulnerable to SQL injection. 
+A [raw](#raw) value is injected into the query as-is.
+
+> **DEPRECATED:** When not in [strict mode](#strict-mode), a string value consisting of a single call to a supported 
+> MySQL function (such as `NOW()` or `DATE_SUB(NOW(), INTERVAL 1 DAY)`) is injected into the query 
+> instead of being bound as a parameter. Use [raw](#raw) instead, as this will be removed in v6.
 
 **Parameters:**
 
@@ -286,6 +473,8 @@ End clause with closing parentheses.
 
 Adds a `GROUP BY` clause.
 
+Raw expressions can be used by including a [raw](#raw) instance in the array of columns.
+
 **Parameters:**
 
 - `$columns` (array)
@@ -307,6 +496,11 @@ Values in the `$columns` array prefixed with a `-` will be ordered descending.
 
 If the column type is `JSON`, keys from within the JSON string can be ordered with the format of `COLUMN->KEY`.
 JSON fields which do not exist are treated as `null`.
+
+Aliases defined in [select](#select) can be used, and are not prefixed with the table name.
+
+Raw expressions can be used by including a [raw](#raw) instance in the array of columns.
+They are injected as-is, so must include the sort direction if needed.
 
 **Parameters:**
 
@@ -382,6 +576,34 @@ Get the result set from a table.
 
 <hr />
 
+### cursor
+
+**Description:**
+
+Get the result set from a table, one row at a time as a `Generator`.
+The query is executed when iteration begins.
+
+> **NOTE:** To avoid buffering the entire result set in memory when using MySQL,
+> the PDO connection must be created with `PDO::MYSQL_ATTR_USE_BUFFERED_QUERY` set to `false`.
+
+**Parameters:**
+
+- (None)
+
+**Returns:**
+
+- (Generator)
+
+**Example:**
+
+```php
+foreach ($query->table('items')->cursor() as $row) {
+    // ...
+}
+```
+
+<hr />
+
 ### row
 
 **Description:**
@@ -415,11 +637,48 @@ If more than one field was defined by [select](#select), the first field will be
 
 <hr />
 
+### toSql
+
+**Description:**
+
+Returns the query as currently built.
+
+Including parameters is for debugging purposes only, and the result should never be executed.
+Placeholders within quoted strings and identifiers (such as `'12:30'`) are not replaced.
+
+**Parameters:**
+
+- `$include_parameters = false` (bool): Insert properly quoted parameters into the query
+
+**Returns:**
+
+- (string)
+
+<hr />
+
+### getParameters
+
+**Description:**
+
+Returns all query parameters, in the order they appear in the query.
+
+**Parameters:**
+
+- (None)
+
+**Returns:**
+
+- (array)
+
+<hr />
+
 ### getLastQuery
 
 **Description:**
 
 Returns last raw query.
+
+This method is deprecated in favor of [toSql](#tosql).
 
 **Parameters:**
 
@@ -436,6 +695,8 @@ Returns last raw query.
 **Description:**
 
 Returns last query parameters.
+
+This method is deprecated in favor of [getParameters](#getparameters).
 
 **Parameters:**
 
@@ -521,7 +782,8 @@ $results = $query->table('items')
 
 <hr />
 
-Select `name`, `color`, `quantity`, `supplier->location` and `supplier->email` as `supplier_email` records from `items` table where `price` is greater than `20.00` and `supplier->name` starts with `a`:
+Select `name`, `color`, `quantity`, `supplier->location` and `supplier->email` as `supplier_email` 
+records from `items` table where `price` is greater than `20.00` and `supplier->name` starts with `a`:
 
 ```php
 use Bayfront\SimplePdo\Query;
@@ -543,7 +805,8 @@ This example represents a column named `supplier` with type of `json`.
 
 <hr />
 
-Select up to 10 results for `name`, `color`, `quantity` from `items` table where `description` contains the word "fluffy", and the price is less than `50.00`, ordered by `name` descending.
+Select up to 10 results for `name`, `color`, `quantity` from `items` table where `description` 
+contains the word "fluffy", and the price is less than `50.00`, ordered by `name` descending.
 Also, get the total number of rows found for the query.
 
 ```php

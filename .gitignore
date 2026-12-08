@@ -30,3 +30,7 @@ composer.lock
 .Trashes
 ehthumbs.db
 Thumbs.db
+# Tests
+
+.phpunit.cache
+.phpunit.result.cache
